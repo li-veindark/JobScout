@@ -23,10 +23,12 @@ scraper.py                     matcher.py                          main.py
    14 companies, normalises them into one job format, and keeps engineering
    roles in India from the last 60 days (Delhi NCR first).
 2. **Match:** `matcher.py` sends each job plus my resume to Gemini and gets back:
-   ```json
+   ```jsonc
    {
-     "match_score": 88,
-     "summary": "One sentence explaining the score",
+     "match_score": 82,        // computed in Python (see below)
+     "skills_fit": 82,         // from Gemini
+     "years_required": 0,      // from Gemini
+     "summary": "One sentence on the skills fit",
      "matching_skills": ["Python", "PostgreSQL", "..."],
      "missing_skills": ["Go", "..."],
      "resume_tweaks": ["2-3 specific, honest edits"]
@@ -67,7 +69,7 @@ To change what gets fetched, edit the config at the top of `scraper.py`:
 | **One job shape for every source** | Each board has its own fields; `make_job()` normalises them. Adding a source means writing one `fetch_*` function and nothing else changes. |
 | **Verified the data source before building** | My original target companies (Zomato, MakeMyTrip, Google, ...) turned out to have no public ATS boards, so they're kept in a `WATCHLIST` for a browser-based scraper later. The location filter was widened from "NCR only" (2 jobs) to "India, NCR first" (~15 jobs) after measuring real supply. |
 | **Schema-enforced LLM output** | Gemini is given a Pydantic model as `response_schema`, so it must return exactly that JSON shape. No regex parsing or broken JSON. |
-| **Scoring rubric in the system prompt** | Explicit score bands and a cap of 60 when the job needs much more experience. This plus `temperature=0.2` keeps scores comparable across jobs. |
+| **LLM judges, code enforces** | Gemini returns two raw judgements: `skills_fit` (0-100, ignoring experience) and `years_required`. Python's `final_score()` scales the fit by the experience gap (x1.0 / x0.7 / x0.4). When the experience caps were only in the prompt, the small model snapped scores to the caps (7 jobs tied at 60). In code the rule is exact, unit-testable and identical every run. |
 | **Model choice + fallback** | I timed the available models: full Flash models were often overloaded (~45 s/call after retries), Flash-Lite answered in ~2 s. So `gemini-3.5-flash-lite` is primary; on 404 (retired model), 429 (quota) or 5xx it falls back to `gemini-3.6-flash`. |
 | **One bad job never kills the run** | Each company fetch and each Gemini call is wrapped; failures are logged and skipped. |
 | **No hallucinated experience** | The prompt only allows tweaks based on what is already in the resume. |

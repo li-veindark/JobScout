@@ -1,0 +1,8 @@
+# HTTP calls to the job-board APIs
+requests
+# Strip HTML out of job descriptions
+beautifulsoup4
+# Load GEMINI_API_KEY from .env
+python-dotenv
+# Official Google Gen AI SDK (Gemini)
+google-genai
