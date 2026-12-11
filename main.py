@@ -22,20 +22,23 @@ from scraper import fetch_jobs
 OUTPUT_DIR = Path(__file__).parent / "output"
 TOP_N_DETAILS = 5     # show skills + resume tweaks for the best N matches
 PAUSE_SECONDS = 1     # small gap between Gemini calls, to be gentle on rate limits
+RETRY_PASS_DELAY = 20 # wait before giving skipped jobs a second chance
 
 # Windows terminals default to cp1252 and print "–" as "�". Force UTF-8.
 sys.stdout.reconfigure(encoding="utf-8")
 
 
-def score_jobs(jobs, resume):
-    """Run the matcher on every job. A failure on one job doesn't stop the rest."""
-    results = []
+def score_jobs(jobs, resume, results):
+    """Run the matcher on every job, appending to results as it goes (so
+    partial results survive Ctrl+C). Returns the jobs that failed."""
+    failed = []
     for i, job in enumerate(jobs, start=1):
         print(f"  [{i}/{len(jobs)}] {job['title']} @ {job['company']}")
         try:
             match = match_job(job, resume)
         except Exception as e:
-            print(f"    [warn] skipped - {type(e).__name__}: {e}")
+            print(f"    [warn] skipped - {type(e).__name__}: {str(e)[:120]}")
+            failed.append(job)
             continue
         # Merge job info + match result into one flat record.
         # The long description is dropped to keep the output files readable.
@@ -44,7 +47,7 @@ def score_jobs(jobs, resume):
         record.update(match)
         results.append(record)
         time.sleep(PAUSE_SECONDS)
-    return results
+    return failed
 
 
 def print_ranked(results):
@@ -96,7 +99,19 @@ def main():
         return
 
     print(f"\nStep 2/3: scoring {len(jobs)} jobs with Gemini...")
-    results = score_jobs(jobs, resume)
+    results = []
+    try:
+        failed = score_jobs(jobs, resume, results)
+        if failed:
+            # Overload spikes are usually short; by now it has often passed.
+            print(f"\n  Retrying {len(failed)} skipped job(s) in {RETRY_PASS_DELAY}s...")
+            time.sleep(RETRY_PASS_DELAY)
+            failed = score_jobs(failed, resume, results)
+        if failed:
+            print(f"\n  {len(failed)} job(s) could not be scored: "
+                  + "; ".join(f"{j['title']} @ {j['company']}" for j in failed))
+    except KeyboardInterrupt:
+        print(f"\n  Interrupted - keeping the {len(results)} job(s) scored so far.")
 
     if not results:
         print("\nEvery job failed to score - see the warnings above. Nothing saved.")

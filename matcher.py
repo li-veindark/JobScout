@@ -17,8 +17,11 @@ Run it on its own to score the first 2 scraped jobs:
 """
 
 import os
+import random
+import time
 from pathlib import Path
 
+import httpx2  # google-genai's HTTP library; used to catch timeouts
 from dotenv import load_dotenv
 from google import genai
 from google.genai import errors, types
@@ -36,6 +39,14 @@ MODELS = ["gemini-3.5-flash-lite", "gemini-3.6-flash"]
 # Errors worth trying the next model for:
 # 404 = model retired, 429 = quota/rate limit hit, 5xx = Google overloaded.
 FALLBACK_CODES = {404, 429, 500, 502, 503, 504}
+
+# Overload handling. The SDK's own silent retries are switched off (see
+# get_client) so a busy model fails fast and we move on, instead of hanging
+# ~45s. We then make up to ROUNDS passes over MODELS, waiting longer between
+# passes (2s, 4s, ... plus jitter) since 503 spikes are usually short.
+ROUNDS = 3
+BACKOFF_BASE_SECONDS = 2
+REQUEST_TIMEOUT_SECONDS = 30    # a hung call counts as "unavailable" too
 RESUME_PATH = Path(__file__).parent / "data" / "resume.txt"
 MAX_JD_CHARS = 8000             # long JDs are mostly boilerplate; saves tokens
 TEMPERATURE = 0.2               # low = more consistent scores between runs
@@ -145,26 +156,46 @@ def get_client():
         api_key = os.getenv("GEMINI_API_KEY")
         if not api_key:
             raise RuntimeError("GEMINI_API_KEY is missing - add it to .env")
-        _client = genai.Client(api_key=api_key)
+        _client = genai.Client(
+            api_key=api_key,
+            http_options=types.HttpOptions(
+                timeout=REQUEST_TIMEOUT_SECONDS * 1000,  # milliseconds
+                retry_options=types.HttpRetryOptions(attempts=1),  # we retry ourselves
+            ),
+        )
     return _client
 
 
 def call_gemini(prompt):
-    """Send the prompt, falling back to the next model if one is overloaded."""
+    """Send the prompt. If a model is overloaded, try the next one; if all
+    are, wait (exponential backoff) and go round again, up to ROUNDS times."""
     config = types.GenerateContentConfig(
         system_instruction=SYSTEM_INSTRUCTION,
         temperature=TEMPERATURE,
         response_mime_type="application/json",
         response_schema=MatchResult,  # forces the JSON shape
     )
-    for i, model in enumerate(MODELS):
-        try:
-            return get_client().models.generate_content(
-                model=model, contents=prompt, config=config)
-        except errors.APIError as e:  # base class of ClientError + ServerError
-            if e.code not in FALLBACK_CODES or i == len(MODELS) - 1:
-                raise  # a real bug (e.g. 400 bad request) or no fallback left
-            print(f"  [warn] {model} unavailable ({e.code}), trying {MODELS[i + 1]}")
+    last_error = None
+    for round_no in range(ROUNDS):
+        if round_no > 0:
+            wait = BACKOFF_BASE_SECONDS * 2 ** (round_no - 1) + random.uniform(0, 1)
+            print(f"    [warn] all models busy, retrying in {wait:.0f}s "
+                  f"(round {round_no + 1}/{ROUNDS})")
+            time.sleep(wait)
+        for model in MODELS:
+            try:
+                return get_client().models.generate_content(
+                    model=model, contents=prompt, config=config)
+            except errors.APIError as e:  # base class of ClientError + ServerError
+                if e.code not in FALLBACK_CODES:
+                    raise  # a real bug (e.g. 400 bad request): retrying won't help
+                reason = str(e.code)
+                last_error = e
+            except (httpx2.TimeoutException, httpx2.NetworkError) as e:
+                reason = type(e).__name__
+                last_error = e
+            print(f"    [warn] {model} unavailable ({reason})")
+    raise last_error
 
 
 def final_score(skills_fit, years_required, candidate_years=CANDIDATE_YEARS):
