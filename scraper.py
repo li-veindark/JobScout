@@ -231,9 +231,14 @@ def is_recent(job):
 # Public entry point (main.py calls this)
 # ---------------------------------------------------------------------------
 
-def fetch_jobs(companies=COMPANIES, max_jobs=MAX_JOBS):
-    """Fetch, filter and return the newest relevant jobs across all companies."""
+def fetch_jobs(companies=COMPANIES, max_jobs=MAX_JOBS, skip_ids=frozenset()):
+    """Fetch, filter and return the newest relevant jobs across all companies.
+
+    skip_ids: ids already scored (from db.py). They're dropped BEFORE the
+    max_jobs cap, so the cap is spent on new jobs, not old ones.
+    """
     all_jobs = []
+    skipped = 0
     for company, (source, slug) in companies.items():
         try:
             jobs = FETCHERS[source](company, slug)
@@ -243,8 +248,13 @@ def fetch_jobs(companies=COMPANIES, max_jobs=MAX_JOBS):
             continue
         kept = [j for j in jobs
                 if is_relevant_title(j["title"]) and is_relevant_location(j) and is_recent(j)]
-        print(f"  {company:<12} {len(jobs):>4} postings -> {len(kept)} relevant")
-        all_jobs.extend(kept)
+        new = [j for j in kept if j["id"] not in skip_ids]
+        skipped += len(kept) - len(new)
+        print(f"  {company:<12} {len(jobs):>4} postings -> {len(kept)} relevant, {len(new)} new")
+        all_jobs.extend(new)
+
+    if skipped:
+        print(f"  ({skipped} relevant jobs skipped: already scored on an earlier run)")
 
     # NCR jobs first, newest first within each group, then cap.
     # (Python sorts tuples left to right; True > False, so reverse=True

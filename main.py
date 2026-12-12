@@ -16,6 +16,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+import db
 from matcher import load_resume, match_job
 from scraper import fetch_jobs
 
@@ -28,9 +29,9 @@ RETRY_PASS_DELAY = 20 # wait before giving skipped jobs a second chance
 sys.stdout.reconfigure(encoding="utf-8")
 
 
-def score_jobs(jobs, resume, results):
-    """Run the matcher on every job, appending to results as it goes (so
-    partial results survive Ctrl+C). Returns the jobs that failed."""
+def score_jobs(jobs, resume, results, conn):
+    """Run the matcher on every job, appending to results and saving to the
+    DB as it goes (so progress survives Ctrl+C). Returns the jobs that failed."""
     failed = []
     for i, job in enumerate(jobs, start=1):
         print(f"  [{i}/{len(jobs)}] {job['title']} @ {job['company']}")
@@ -40,6 +41,7 @@ def score_jobs(jobs, resume, results):
             print(f"    [warn] skipped - {type(e).__name__}: {str(e)[:120]}")
             failed.append(job)
             continue
+        db.save_result(conn, job, match)  # failed jobs aren't saved -> retried next run
         # Merge job info + match result into one flat record.
         # The long description is dropped to keep the output files readable.
         record = {k: v for k, v in job.items() if k != "description"}
@@ -91,22 +93,23 @@ def save_results(results):
 
 def main():
     resume = load_resume()  # fail fast if the resume is missing, before any API calls
+    conn = db.connect()
 
-    print("Step 1/3: fetching jobs...")
-    jobs = fetch_jobs()
+    print("Step 1/3: fetching new jobs...")
+    jobs = fetch_jobs(skip_ids=db.seen_ids(conn))
     if not jobs:
-        print("No matching jobs found. Try widening the filters in scraper.py.")
+        print("\n0 new jobs since the last run - nothing to score.")
         return
 
-    print(f"\nStep 2/3: scoring {len(jobs)} jobs with Gemini...")
+    print(f"\nStep 2/3: scoring {len(jobs)} new jobs with Gemini...")
     results = []
     try:
-        failed = score_jobs(jobs, resume, results)
+        failed = score_jobs(jobs, resume, results, conn)
         if failed:
             # Overload spikes are usually short; by now it has often passed.
             print(f"\n  Retrying {len(failed)} skipped job(s) in {RETRY_PASS_DELAY}s...")
             time.sleep(RETRY_PASS_DELAY)
-            failed = score_jobs(failed, resume, results)
+            failed = score_jobs(failed, resume, results, conn)
         if failed:
             print(f"\n  {len(failed)} job(s) could not be scored: "
                   + "; ".join(f"{j['title']} @ {j['company']}" for j in failed))
@@ -122,6 +125,7 @@ def main():
     print_ranked(results)
     json_path, csv_path = save_results(results)
     print(f"\nSaved {len(results)} results to:\n  {json_path}\n  {csv_path}")
+    print(f"  {db.DB_PATH} (all runs)")
 
 
 if __name__ == "__main__":

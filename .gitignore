@@ -1,6 +1,7 @@
 # Secrets / personal data - never commit
 .env
 data/resume.txt
+*.db
 
 # Virtual environment
 venv/

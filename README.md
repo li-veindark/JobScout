@@ -55,6 +55,7 @@ Paste your resume as plain text into `data/resume.txt`.
 ```powershell
 python main.py        # full pipeline: scrape -> score -> rank -> save
 python scraper.py     # preview which jobs get fetched (no Gemini calls)
+python db.py          # how many jobs are stored + the top 10 by score
 python matcher.py     # score just the top 2 jobs (quick test)
 ```
 
@@ -81,7 +82,9 @@ jobscout/
 ├── main.py           # runs the pipeline, prints ranked results, saves output
 ├── scraper.py        # fetches + filters job postings (Greenhouse/Lever/Ashby)
 ├── matcher.py        # scores a job against the resume with Gemini
+├── db.py             # SQLite memory: skips jobs already scored, keeps history
 ├── data/resume.txt   # resume as plain text (not committed)
+├── data/jobscout.db  # every scored job, across runs (not committed)
 ├── output/           # results_<timestamp>.json / .csv (not committed)
 ├── .env.example      # template for GEMINI_API_KEY
 └── requirements.txt
