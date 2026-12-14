@@ -9,19 +9,31 @@ resume tweaks for the best matches.
 
 ## How it works
 
-```
-scraper.py                     matcher.py                          main.py
-┌──────────────────────┐       ┌──────────────────────────┐        ┌──────────────────────┐
-│ Greenhouse / Lever / │ jobs  │ resume + job description │ scores │ rank by score        │
-│ Ashby public APIs    ├──────►│        -> Gemini         ├───────►│ print top matches    │
-│ filter: title, India,│       │ structured JSON output   │        │ save JSON + CSV      │
-│ last 60 days         │       │ (Pydantic schema)        │        └──────────────────────┘
-└──────────────────────┘       └──────────────────────────┘
+JobScout is a [LangGraph](https://langchain-ai.github.io/langgraph/) workflow
+(`graph.py`). Each node is a small function that reads a shared state and
+returns only what it changes. Cheap rule-based steps run first, so Gemini only
+sees jobs that are new **and** relevant.
+
+```mermaid
+graph TD;
+    START([start]) --> fetch --> dedupe --> prefilter;
+    prefilter -. no candidates .-> END([end]);
+    prefilter -. candidates .-> score --> save --> END;
 ```
 
-1. **Scrape:** `scraper.py` pulls postings from the public job-board APIs of
-   14 companies, normalises them into one job format, and keeps engineering
-   roles in India from the last 60 days (Delhi NCR first).
+| Node | Does | LLM? |
+|---|---|---|
+| `fetch` | Pulls every posting from the public job-board APIs of 14 companies, in one job format | No |
+| `dedupe` | Drops jobs already scored on an earlier run (Supabase Postgres) | No |
+| `prefilter` | Keeps engineering titles in India from the last 60 days; Delhi NCR first, capped at 20 | No |
+| `score` | Scores each candidate against my resume (below) | Yes |
+| `save` | Writes scores to Supabase + this run's JSON/CSV | No |
+
+A typical run: `2749 fetched · 2732 new · 17 passed filter · 17 scored · 1 at 70+`.
+Of ~2,700 postings, under 1% ever reach the LLM.
+
+1. **Fetch + filter:** `scraper.py` normalises Greenhouse, Lever and Ashby
+   postings into one job shape and holds the filter rules.
 2. **Match:** `matcher.py` sends each job plus my resume to Gemini and gets back:
    ```jsonc
    {
@@ -34,7 +46,7 @@ scraper.py                     matcher.py                          main.py
      "resume_tweaks": ["2-3 specific, honest edits"]
    }
    ```
-3. **Rank:** `main.py` sorts by score, prints the ranked list (with skills and
+3. **Rank:** `main.py` runs the graph, then prints the ranked list (with skills and
    tweaks for the top 5) and saves `output/results_<timestamp>.json` and `.csv`.
 
 ## Setup
@@ -53,7 +65,8 @@ Paste your resume as plain text into `data/resume.txt`.
 ## Usage
 
 ```powershell
-python main.py        # full pipeline: scrape -> score -> rank -> save
+python main.py        # run the agent: fetch -> dedupe -> prefilter -> score -> save
+python graph.py       # print the workflow as a Mermaid diagram
 python scraper.py     # preview which jobs get fetched (no Gemini calls)
 python db.py          # how many jobs are stored + the top 10 by score
 python matcher.py     # score just the top 2 jobs (quick test)
@@ -79,12 +92,13 @@ To change what gets fetched, edit the config at the top of `scraper.py`:
 
 ```
 jobscout/
-├── main.py           # runs the pipeline, prints ranked results, saves output
+├── main.py           # runs the graph once, prints ranked results + run summary
+├── graph.py          # LangGraph workflow: state, nodes, edges
+├── report.py         # terminal ranking + JSON/CSV export
 ├── scraper.py        # fetches + filters job postings (Greenhouse/Lever/Ashby)
 ├── matcher.py        # scores a job against the resume with Gemini
-├── db.py             # SQLite memory: skips jobs already scored, keeps history
+├── db.py             # Supabase Postgres memory: skips jobs already scored, keeps history
 ├── data/resume.txt   # resume as plain text (not committed)
-├── data/jobscout.db  # every scored job, across runs (not committed)
 ├── output/           # results_<timestamp>.json / .csv (not committed)
 ├── .env.example      # template for GEMINI_API_KEY
 └── requirements.txt

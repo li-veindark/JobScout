@@ -227,18 +227,35 @@ def is_recent(job):
     return job["posted_at"] >= cutoff
 
 
+def reject_reason(job):
+    """Why a job fails the cheap rule-based filter, or None if it passes.
+    The graph's prefilter node counts these reasons for the run summary."""
+    if not is_relevant_title(job["title"]):
+        return "title"
+    if not is_relevant_location(job):
+        return "location"
+    if not is_recent(job):
+        return "too old"
+    if not job["description"]:
+        return "no description"  # nothing for the LLM to judge
+    return None
+
+
+def rank_and_cap(jobs, max_jobs=MAX_JOBS):
+    """NCR jobs first, newest first within each group, then cap.
+    (Python sorts tuples left to right; True > False, so reverse=True
+     puts NCR jobs before non-NCR ones.)"""
+    return sorted(jobs, key=lambda j: (is_ncr(j), j["posted_at"]), reverse=True)[:max_jobs]
+
+
 # ---------------------------------------------------------------------------
-# Public entry point (main.py calls this)
+# Public entry points
 # ---------------------------------------------------------------------------
 
-def fetch_jobs(companies=COMPANIES, max_jobs=MAX_JOBS, skip_ids=frozenset()):
-    """Fetch, filter and return the newest relevant jobs across all companies.
-
-    skip_ids: ids already scored (from db.py). They're dropped BEFORE the
-    max_jobs cap, so the cap is spent on new jobs, not old ones.
-    """
+def fetch_all_jobs(companies=COMPANIES):
+    """Every posting from every board, normalised but NOT filtered.
+    Used by the graph's fetch node; filtering is a separate step."""
     all_jobs = []
-    skipped = 0
     for company, (source, slug) in companies.items():
         try:
             jobs = FETCHERS[source](company, slug)
@@ -246,21 +263,16 @@ def fetch_jobs(companies=COMPANIES, max_jobs=MAX_JOBS, skip_ids=frozenset()):
             # One broken board shouldn't kill the whole run.
             print(f"  [warn] {company} ({source}/{slug}) failed: {e}")
             continue
-        kept = [j for j in jobs
-                if is_relevant_title(j["title"]) and is_relevant_location(j) and is_recent(j)]
-        new = [j for j in kept if j["id"] not in skip_ids]
-        skipped += len(kept) - len(new)
-        print(f"  {company:<12} {len(jobs):>4} postings -> {len(kept)} relevant, {len(new)} new")
-        all_jobs.extend(new)
+        print(f"  {company:<12} {len(jobs):>4} postings")
+        all_jobs.extend(jobs)
+    return all_jobs
 
-    if skipped:
-        print(f"  ({skipped} relevant jobs skipped: already scored on an earlier run)")
 
-    # NCR jobs first, newest first within each group, then cap.
-    # (Python sorts tuples left to right; True > False, so reverse=True
-    #  puts NCR jobs before non-NCR ones.)
-    all_jobs.sort(key=lambda j: (is_ncr(j), j["posted_at"]), reverse=True)
-    return all_jobs[:max_jobs]
+def fetch_jobs(companies=COMPANIES, max_jobs=MAX_JOBS):
+    """Fetch + filter + rank in one call, for quick previews and tests
+    (python scraper.py / python matcher.py). Ignores the database."""
+    jobs = [j for j in fetch_all_jobs(companies) if reject_reason(j) is None]
+    return rank_and_cap(jobs, max_jobs)
 
 
 if __name__ == "__main__":

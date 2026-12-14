@@ -6,3 +6,7 @@ beautifulsoup4
 python-dotenv
 # Official Google Gen AI SDK (Gemini)
 google-genai
+# Agent workflow: nodes, shared state, conditional edges
+langgraph
+# Postgres driver, for the Supabase database
+psycopg[binary]
