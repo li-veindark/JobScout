@@ -14,8 +14,8 @@ graph.py - JobScout as a LangGraph agent workflow, for many users.
 
 Shared work runs ONCE per run: fetching every tracked company's board and
 the rules that are the same for everyone (India, recent). Everything else is
-per user: their keywords, locations, job types and seniority decide which
-jobs they get; their preferred companies' jobs go first and skip the cap.
+per user: their job titles, locations, job types and seniority decide which
+jobs they get.
 
 Each node reads the shared State and returns ONLY the keys it changes.
 Scores are saved the moment they arrive, so the website shows results while
@@ -38,7 +38,6 @@ from scraper import (MAX_JOBS, fetch_all_jobs, fetch_description, job_fits,
                      rank_and_cap, reject_reason)
 
 ALERT_THRESHOLD = 70  # match_score at or above this = a top match
-PREFERRED_CAP = 50    # preferred-company jobs per user per run (safety limit on Gemini use)
 PAUSE_SECONDS = 1     # small gap between Gemini calls, to be gentle on rate limits
 RETRY_PASS_DELAY = 20 # wait before giving failed jobs a second chance
 
@@ -51,7 +50,7 @@ class State(TypedDict, total=False):
     user_ids: list[str] | None  # input: score only these users (None = everyone)
     raw_jobs: list[dict]        # fetch: every posting from every tracked board
     candidates: list[dict]      # prefilter: in India and recent (shared by all users)
-    users: list[dict]           # load_users: profiles + preferences + followed companies
+    users: list[dict]           # load_users: profiles + preferences
     per_user: dict              # match_users/hydrate: {user_id: [jobs to score]}
     scored: list[dict]          # score: [{"user_id", "job", "match"}, ...]
     top_matches: list[dict]     # score: the subset with match_score >= ALERT_THRESHOLD
@@ -97,19 +96,15 @@ def load_users_node(state: State):
 
 def match_users_node(state: State):
     """Each user's own job list: fits their filters, not scored before,
-    preferred companies first (up to PREFERRED_CAP), then the newest
-    MAX_JOBS from everywhere else."""
+    the newest MAX_JOBS."""
     conn = db.connect()
     per_user = {}
     for user in state["users"]:
         done = db.scored_job_ids(conn, user["user_id"])
         fits = [j for j in state["candidates"] if j["id"] not in done and job_fits(
             j, user["keywords"], user["locations"], user["job_types"], user["years_experience"])]
-        preferred = [j for j in fits if j["company_key"] in user["preferred"]]
-        general = [j for j in fits if j["company_key"] not in user["preferred"]]
-        todo = rank_and_cap(preferred, PREFERRED_CAP) + rank_and_cap(general, MAX_JOBS)
-        print(f"[match_users] {user['email']}: {len(fits)} fit, {len(todo)} to score "
-              f"({min(len(preferred), PREFERRED_CAP)} from preferred companies)")
+        todo = rank_and_cap(fits, MAX_JOBS)
+        print(f"[match_users] {user['email']}: {len(fits)} fit, {len(todo)} to score")
         if todo:
             per_user[user["user_id"]] = todo
     conn.close()

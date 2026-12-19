@@ -4,22 +4,19 @@ app.py - the JobScout website: sign in, upload a resume, see your matches.
     python app.py          # then open http://localhost:8000
 
 Who does what:
-- Supabase Auth handles sign-up / sign-in in the browser (supabase-js) and
+- Supabase Auth handles sign-in with Google in the browser (supabase-js) and
   gives the page an access token (a JWT).
 - Every /api call sends that token; current_user() asks Supabase whether it's
-  valid and who it belongs to. The backend never sees passwords.
+  valid and who it belongs to.
 - The browser never touches the database. Only this backend does, via
   DATABASE_URL; the tables have RLS on with no policies, so the public anon
   key can't read them.
 
 API:
     GET    /api/config               public Supabase URL + anon key for the page
-    GET    /api/me                   my profile, preferences, companies, filter options
-    POST   /api/resume               upload PDF/DOCX + years -> keyword suggestions
-    POST   /api/keywords/suggest     fresh suggestions from my stored resume
-    PUT    /api/preferences          keywords, locations, job types
-    POST   /api/companies            follow a company by name (finds its job board)
-    DELETE /api/companies/{key}      unfollow
+    GET    /api/me                   my profile, preferences, filter options
+    POST   /api/resume               upload PDF/DOCX + years -> job titles to search for
+    PUT    /api/preferences          years of experience, locations, job types
     POST   /api/score                score new jobs for me now (runs in the background)
     GET    /api/matches              my scored jobs that fit my current filters
 """
@@ -38,13 +35,9 @@ from pydantic import BaseModel
 
 import db
 from graph import run
-from matcher import suggest_keywords
+from matcher import final_score, suggest_keywords
 from resume_parser import ResumeError, extract_text
-from scraper import JOB_TYPES, LOCATION_OPTIONS, detect_company, job_fits
-
-MAX_USER_KEYWORDS = 20
-MAX_KEYWORD_CHARS = 40
-LOOKUPS_PER_HOUR = 20   # each company lookup makes ~15 requests to job boards
+from scraper import JOB_TYPES, LOCATION_OPTIONS, job_fits
 
 load_dotenv(Path(__file__).parent / ".env")
 
@@ -116,16 +109,10 @@ def _profile_or_400(conn, user_id):
     return profile
 
 
-def _companies(conn, user_id):
-    return [{"key": c["key"], "name": c["name"], "source": c["source"],
-             "job_count": c["last_job_count"]} for c in db.followed_companies(conn, user_id)]
-
-
 @app.get("/api/me")
 def me(user=Depends(current_user)):
     conn = db.connect()
     profile = db.get_profile(conn, user["id"])
-    companies = _companies(conn, user["id"])
     conn.close()
     p = profile or {}
     return {
@@ -135,28 +122,27 @@ def me(user=Depends(current_user)):
         "resume_chars": p.get("resume_chars"),
         "years_experience": profile and float(profile["years_experience"]),
         "updated_at": p.get("updated_at"),
-        "suggested_keywords": p.get("suggested_keywords", []),
         "keywords": p.get("keywords", []),
         "locations": p.get("locations", []),
         "job_types": p.get("job_types", ["full_time"]),
-        "companies": companies,
         "scoring": user["id"] in _running,
         # The choices the page offers, so it never hard-codes them.
         "options": {"locations": LOCATION_OPTIONS, "job_types": JOB_TYPES},
     }
 
 
-def _suggest(conn, user_id, resume_text, years, replace_keywords):
-    """Ask Gemini for keyword suggestions and save them. Returns (keywords,
-    warning). A Gemini outage must not fail the upload, so errors become a
-    warning and the user can retry with "Suggest again"."""
+def _suggest(conn, user_id, resume_text, years):
+    """Ask Gemini which job titles fit the resume and save them as the titles
+    to search for. Returns a warning instead of failing: a Gemini outage must
+    not fail the upload (the next "Score" retries)."""
     try:
-        suggestions = suggest_keywords(resume_text, years)
+        keywords = suggest_keywords(resume_text, years)
     except Exception as e:
-        print(f"[warn] keyword suggestions failed: {type(e).__name__}: {e}")
-        return [], "Couldn't get keyword suggestions right now (Gemini is busy). Try 'Suggest again'."
-    db.save_suggestions(conn, user_id, suggestions, replace_keywords)
-    return suggestions, None
+        print(f"[warn] job-title suggestions failed: {type(e).__name__}: {e}")
+        return "Couldn't work out job titles from your resume right now (Gemini is busy). " \
+               "They'll be retried when you score."
+    db.save_keywords(conn, user_id, keywords)
+    return None
 
 
 @app.post("/api/resume")
@@ -171,53 +157,22 @@ async def upload_resume(file: UploadFile = File(...), years_experience: float = 
         raise HTTPException(400, str(e))
     conn = db.connect()
     db.save_profile(conn, user["id"], user["email"], text, file.filename, years_experience)
-    suggestions, warning = _suggest(conn, user["id"], text, years_experience, replace_keywords=True)
+    warning = _suggest(conn, user["id"], text, years_experience)
     conn.close()
-    return {"resume_chars": len(text), "suggested_keywords": suggestions, "warning": warning}
-
-
-@app.post("/api/keywords/suggest")
-def resuggest(user=Depends(current_user)):
-    conn = db.connect()
-    profile = _profile_or_400(conn, user["id"])
-    # A user with no keywords yet (e.g. from before suggestions existed) gets
-    # them as keywords; otherwise only the suggestion list is refreshed.
-    suggestions, warning = _suggest(conn, user["id"], profile["resume_text"],
-                                    float(profile["years_experience"]),
-                                    replace_keywords=not profile["keywords"])
-    conn.close()
-    if warning:
-        raise HTTPException(503, warning)
-    return {"suggested_keywords": suggestions}
+    return {"resume_chars": len(text), "warning": warning}
 
 
 class Preferences(BaseModel):
-    keywords: list[str]
+    years_experience: float
     locations: list[str]
     job_types: list[str]
 
 
-def _clean_keywords(keywords):
-    seen, out = set(), []
-    for k in keywords:
-        k = " ".join(k.split())
-        if not k:
-            continue
-        if len(k) > MAX_KEYWORD_CHARS:
-            raise HTTPException(400, f'"{k[:20]}..." is too long (max {MAX_KEYWORD_CHARS} characters).')
-        if k.lower() not in seen:
-            seen.add(k.lower())
-            out.append(k)
-    if not out:
-        raise HTTPException(400, "Keep at least one keyword.")
-    if len(out) > MAX_USER_KEYWORDS:
-        raise HTTPException(400, f"At most {MAX_USER_KEYWORDS} keywords.")
-    return out
-
-
 @app.put("/api/preferences")
 def save_preferences(prefs: Preferences, user=Depends(current_user)):
-    keywords = _clean_keywords(prefs.keywords)
+    years = prefs.years_experience
+    if not 0 <= years <= 50:
+        raise HTTPException(400, "Years of experience must be between 0 and 50.")
     bad = set(prefs.locations) - set(LOCATION_OPTIONS)
     if bad:
         raise HTTPException(400, f"Unknown location: {sorted(bad)[0]}")
@@ -225,55 +180,25 @@ def save_preferences(prefs: Preferences, user=Depends(current_user)):
     if not job_types or set(job_types) - set(JOB_TYPES):
         raise HTTPException(400, "Pick Full-time, Internship, or both.")
     conn = db.connect()
-    _profile_or_400(conn, user["id"])
-    db.save_preferences(conn, user["id"], keywords, list(dict.fromkeys(prefs.locations)), job_types)
+    profile = _profile_or_400(conn, user["id"])
+    db.save_preferences(conn, user["id"], years, list(dict.fromkeys(prefs.locations)), job_types)
+    warning = None
+    if years != float(profile["years_experience"]):
+        # Experience changes the score formula and which titles fit the user's
+        # level: rescale old scores in code, and re-suggest the titles.
+        db.rescale_matches(conn, user["id"], lambda fit, req: final_score(fit, req, years))
+        warning = _suggest(conn, user["id"], profile["resume_text"], years)
     conn.close()
-    return {"keywords": keywords}
-
-
-class CompanyName(BaseModel):
-    name: str
-
-
-@app.post("/api/companies", status_code=201)
-def follow_company(body: CompanyName, user=Depends(current_user)):
-    name = " ".join(body.name.split())
-    if not 2 <= len(name) <= 60:
-        raise HTTPException(400, "Enter a company name (2-60 characters).")
-    conn = db.connect()
-    if db.recent_lookup_count(conn, user["id"]) >= LOOKUPS_PER_HOUR:
-        conn.close()
-        raise HTTPException(429, "Too many company lookups - try again in an hour.")
-
-    company = db.find_company(conn, name)  # already tracked for someone: no lookup needed
-    key = company and company["key"]
-    if not key:
-        found = detect_company(name)       # probes every supported job board (~5-10 s)
-        if found:
-            key = db.add_company(conn, name, found["source"], found["slug"], user["id"],
-                                 found["job_count"])
-    db.log_company_lookup(conn, user["id"], name, key)
-    if not key:
-        conn.close()
-        raise HTTPException(404, f"{name} isn't supported yet: we couldn't find a public job "
-                                 "board for it. We've noted it so we can add more sources.")
-    db.follow_company(conn, user["id"], key)
-    companies = _companies(conn, user["id"])
-    conn.close()
-    return {"companies": companies}
-
-
-@app.delete("/api/companies/{key}")
-def unfollow_company(key: str, user=Depends(current_user)):
-    conn = db.connect()
-    db.unfollow_company(conn, user["id"], key)
-    companies = _companies(conn, user["id"])
-    conn.close()
-    return {"companies": companies}
+    return {"warning": warning}
 
 
 def _score_in_background(user_id):
     try:
+        conn = db.connect()
+        profile = db.get_profile(conn, user_id)
+        if not profile["keywords"]:  # titles failed at upload: try again first
+            _suggest(conn, user_id, profile["resume_text"], float(profile["years_experience"]))
+        conn.close()
         run(user_ids=[user_id])
     finally:
         with _running_lock:
@@ -315,7 +240,6 @@ def matches(user=Depends(current_user)):
             "posted_at": r["posted_at"] and r["posted_at"].date().isoformat(),
             "employment_type": r["employment_type"],
             "city_tags": r["city_tags"] or [],
-            "is_preferred": r["is_preferred"],
             "summary": r["result"].get("summary"),
             "matching_skills": r["result"].get("matching_skills", []),
             "missing_skills": r["result"].get("missing_skills", []),

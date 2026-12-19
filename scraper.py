@@ -32,8 +32,8 @@ from bs4 import BeautifulSoup
 # Config
 # ---------------------------------------------------------------------------
 
-# Seed list for the `companies` table (db.py). Users add more on the website;
-# from then on the table, not this dict, decides what gets fetched.
+# Seed list for the `companies` table (db.py): new entries here are added to
+# the table on the next start; the table decides what gets fetched.
 # Display name -> (ATS source, board slug).
 COMPANIES = {
     "Paytm": ("lever", "paytm"),
@@ -50,6 +50,12 @@ COMPANIES = {
     "InMobi": ("greenhouse", "inmobi"),
     "Atlan": ("ashby", "atlan"),
     "Mindtickle": ("lever", "mindtickle"),
+    # Added for Delhi NCR coverage (Gurgaon / Noida offices)
+    "ixigo": ("smartrecruiters", "ixigo"),
+    "Swiggy": ("smartrecruiters", "swiggy"),
+    "Zinnia": ("greenhouse", "zinnia"),
+    "Agoda": ("greenhouse", "agoda"),
+    "Zeta Global": ("greenhouse", "zetaglobal"),  # not the same company as "Zeta" (lever)
 }
 
 # Keywords for users who haven't picked their own yet.
@@ -65,6 +71,25 @@ DEFAULT_KEYWORDS = [
 SENIOR_WORDS = ["senior", "sr", "staff", "principal", "lead", "architect",
                 "director", "head", "vp", "manager"]
 SENIOR_YEARS = 3
+# A title that states its experience ("Experience : 5-12 yrs", "4+ years") is
+# skipped when it asks for more than this many years beyond the user's own.
+MAX_YEARS_GAP = 2
+
+# Word forms that mean the same role, so "Product Manager" also matches
+# "Product Management - UPI" and "Data Analyst" matches "Data Analytics".
+# An explicit list, not a stemmer: stemming would also merge words that
+# shouldn't be ("Business Development" is sales, not "Developer").
+WORD_FORMS = {
+    "management": "manager", "managers": "manager",
+    "analytics": "analyst", "analysts": "analyst", "analysis": "analyst",
+    "engineering": "engineer", "engineers": "engineer",
+    "developers": "developer",
+    "science": "scientist", "scientists": "scientist",
+    "design": "designer", "designers": "designer",
+    "consulting": "consultant", "consultants": "consultant",
+    "recruiting": "recruiter", "recruitment": "recruiter", "recruiters": "recruiter",
+    "accounting": "accountant", "accountants": "accountant",
+}
 
 INTERN_WORDS = ["intern", "internship", "trainee", "apprentice"]
 
@@ -86,7 +111,7 @@ INDIA_KEYWORDS = [w for _, words in CITIES.values() for w in words] + [
 ]
 
 MAX_AGE_DAYS = 60   # ignore postings older than this
-MAX_JOBS = 20       # general (non-preferred) jobs scored per user per run
+MAX_JOBS = 20       # jobs scored per user per run
 TIMEOUT = 15        # seconds per HTTP request
 HEADERS = {"User-Agent": "JobScout/0.2 (job-search tool)"}
 
@@ -299,53 +324,6 @@ def fetch_description(job):
 
 
 # ---------------------------------------------------------------------------
-# Finding a company's job board from its name
-# ---------------------------------------------------------------------------
-
-def _count_jobs(source, slug):
-    """How many jobs a board has, or 0 if it doesn't exist. Cheap requests only."""
-    try:
-        if source == "greenhouse":
-            return len(_get(f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs").get("jobs", []))
-        if source == "lever":
-            data = _get(f"https://api.lever.co/v0/postings/{slug}", mode="json")
-            return len(data) if isinstance(data, list) else 0
-        if source == "ashby":
-            return len(_get(f"https://api.ashbyhq.com/posting-api/job-board/{slug}").get("jobs", []))
-        if source == "smartrecruiters":  # unknown companies return totalFound 0, not 404
-            return _get(f"https://api.smartrecruiters.com/v1/companies/{slug}/postings",
-                        limit=1).get("totalFound", 0)
-        if source == "workable":
-            return len(_get(f"https://apply.workable.com/api/v1/widget/accounts/{slug}").get("jobs", []))
-    except (requests.RequestException, ValueError):
-        return 0
-    return 0
-
-
-def slug_guesses(name):
-    """Likely board names for a company: "Sarvam AI" -> sarvamai, sarvam-ai, sarvam."""
-    words = re.sub(r"[^a-z0-9 ]+", " ", name.lower()).split()
-    if not words:
-        return []
-    guesses = ["".join(words), "-".join(words), words[0]]
-    return list(dict.fromkeys(g for g in guesses if len(g) >= 2))[:3]
-
-
-def detect_company(name):
-    """Look for a company's public job board on every supported ATS.
-    Returns {"source", "slug", "job_count"} for the board with the most jobs,
-    or None. Probes run in parallel (~15 small requests)."""
-    probes = [(source, slug) for slug in slug_guesses(name) for source in FETCHERS]
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        counts = list(pool.map(lambda p: _count_jobs(*p), probes))
-    best = max(zip(counts, probes), default=(0, None))
-    if best[0] <= 0:
-        return None
-    count, (source, slug) = best
-    return {"source": source, "slug": slug, "job_count": count}
-
-
-# ---------------------------------------------------------------------------
 # Filters
 # ---------------------------------------------------------------------------
 
@@ -371,13 +349,26 @@ def reject_reason(job):
     return None
 
 
+def canonical(text):
+    """normalise() plus WORD_FORMS: "Product Management" -> "product manager"."""
+    return " ".join(WORD_FORMS.get(w, w) for w in normalise(text).split())
+
+
+def years_in_title(title):
+    """Minimum years a title asks for, e.g. "Experience : 5-12 yrs" -> 5,
+    "4+ years" -> 4, "Exp- 6- 10 Years" -> 6; None if it doesn't say."""
+    m = re.search(r"(\d{1,2})\s*(?:\+|-|–|to)?\s*(?:\d{1,2})?\s*\+?\s*(?:years?|yrs?)\b", title.lower())
+    return int(m.group(1)) if m else None
+
+
 def title_matches(title, keywords):
-    """True if the title contains any keyword as whole words, ignoring case and
-    punctuation: "Back-End Engineer" matches "backend engineer" and "back end"."""
-    t = normalise(title)
+    """True if the title contains any keyword as whole words, ignoring case,
+    punctuation and word form: "Back-End Engineer" matches "backend engineer",
+    "Product Management - UPI" matches "Product Manager"."""
+    t = canonical(title)
     t_compact = t.replace(" ", "")
     for keyword in keywords:
-        k = normalise(keyword)
+        k = canonical(keyword)
         if not k:
             continue
         if re.search(rf"\b{re.escape(k)}\b", t):
@@ -391,12 +382,17 @@ def title_matches(title, keywords):
 
 
 def seniority_blocked(title, years, keywords):
-    """True if the title is too senior for `years` of experience. A seniority
-    word the user put in their own keywords (e.g. "manager") is allowed."""
+    """True if the title is too senior for `years` of experience: it asks for
+    more than MAX_YEARS_GAP years beyond them, or (under SENIOR_YEARS) it has
+    a seniority word. A seniority word that's part of the user's own keywords
+    (e.g. "manager" in "Product Manager") is allowed."""
+    needed = years_in_title(title)
+    if needed is not None and needed - years > MAX_YEARS_GAP:
+        return True
     if years >= SENIOR_YEARS:
         return False
-    allowed = {word for k in keywords for word in normalise(k).split()}
-    t = normalise(title)
+    allowed = {word for k in keywords for word in canonical(k).split()}
+    t = canonical(title)
     return any(w not in allowed and re.search(rf"\b{w}\b", t) for w in SENIOR_WORDS)
 
 

@@ -4,133 +4,171 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>JobScout</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<style>
-  :root { --ink:#1d1d1f; --muted:#6b6b76; --line:#e4e4ea; --bg:#f7f7f9; --accent:#3d5afe; --good:#1b873f; --mid:#b26a00; --low:#9a9aa5; }
-  * { box-sizing: border-box; }
-  body { margin:0; font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif; color:var(--ink); background:var(--bg); }
-  header { display:flex; justify-content:space-between; align-items:center; padding:14px 24px; background:#fff; border-bottom:1px solid var(--line); }
-  header h1 { font-size:18px; margin:0; }
-  main { max-width:960px; margin:24px auto; padding:0 16px; }
-  .card { background:#fff; border:1px solid var(--line); border-radius:10px; padding:20px; margin-bottom:16px; }
-  .card h2 { font-size:16px; margin:0 0 12px; }
-  label { display:block; font-size:13px; color:var(--muted); margin:10px 0 4px; }
-  input { font:inherit; padding:8px 10px; border:1px solid var(--line); border-radius:6px; width:100%; max-width:340px; }
-  button { font:inherit; padding:8px 16px; border-radius:6px; border:1px solid var(--accent); background:var(--accent); color:#fff; cursor:pointer; }
-  button.secondary { background:#fff; color:var(--accent); }
-  button:disabled { opacity:.5; cursor:default; }
-  .row { display:flex; gap:8px; margin-top:14px; flex-wrap:wrap; align-items:center; }
-  .muted { color:var(--muted); font-size:13px; }
-  .msg { margin-top:10px; font-size:14px; }
-  .msg.error { color:#c62828; }
-  .hidden { display:none; }
-  .job { border-top:1px solid var(--line); padding:14px 0; display:grid; grid-template-columns:56px 1fr; gap:12px; }
-  .job:first-child { border-top:0; }
-  .score { font-size:22px; font-weight:600; text-align:center; }
-  .score.high { color:var(--good); } .score.mid { color:var(--mid); } .score.low { color:var(--low); }
-  .job a { color:var(--ink); font-weight:600; text-decoration:none; }
-  .job a:hover { text-decoration:underline; }
-  .chips span { display:inline-block; font-size:12px; padding:1px 8px; border-radius:10px; margin:2px 4px 0 0; }
-  .chips .have { background:#e8f5ec; color:var(--good); }
-  .chips .miss { background:#fdf0e1; color:var(--mid); }
-  details { margin-top:6px; font-size:14px; } summary { cursor:pointer; color:var(--accent); }
-  .tags { display:flex; flex-wrap:wrap; gap:6px; margin-top:6px; }
-  .tag { display:inline-flex; align-items:center; gap:4px; font-size:13px; padding:3px 4px 3px 10px; border-radius:14px; background:#eef0ff; color:#23308f; }
-  .tag button { padding:0 6px; border:0; background:none; color:inherit; font-size:15px; line-height:1; }
-  .tag.suggest { background:#fff; border:1px dashed #b9c0ff; padding-right:10px; cursor:pointer; }
-  .checks { display:flex; flex-wrap:wrap; gap:6px 18px; margin-top:4px; }
-  .checks label { display:inline-flex; align-items:center; gap:6px; margin:0; color:var(--ink); font-size:14px; }
-  .checks input { width:auto; }
-  .badge { display:inline-block; font-size:11px; font-weight:600; padding:1px 7px; border-radius:8px; background:#fff3d6; color:#8a5a00; margin-left:6px; vertical-align:middle; }
-  .co { display:flex; justify-content:space-between; align-items:center; padding:6px 0; border-top:1px solid var(--line); max-width:480px; }
+<style type="text/tailwindcss">
+  @theme {
+    --font-sans: "Inter", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+  }
+  @layer base {
+    body { @apply bg-slate-50 font-sans text-slate-900 antialiased; }
+  }
+  @layer components {
+    .card { @apply rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm; }
+    .card-title { @apply flex items-center gap-2 text-base font-semibold text-slate-900; }
+    .card-icon { @apply grid size-8 place-items-center rounded-lg bg-indigo-50 text-indigo-600; }
+    .field-label { @apply mb-1.5 mt-5 block text-sm font-medium text-slate-700; }
+    .input { @apply w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 shadow-xs outline-hidden transition placeholder:text-slate-400 focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/15; }
+    .btn { @apply inline-flex cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-500 active:bg-indigo-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 disabled:pointer-events-none disabled:opacity-50; }
+    .btn-secondary { @apply inline-flex cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-lg bg-white px-4 py-2 text-sm font-semibold text-slate-700 shadow-xs ring-1 ring-inset ring-slate-300 transition hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 disabled:pointer-events-none disabled:opacity-50; }
+    .btn-ghost { @apply inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium text-slate-600 transition hover:bg-slate-100 hover:text-slate-900; }
+    .muted { @apply text-sm text-slate-500; }
+    .msg { @apply mt-3 text-sm text-slate-600 empty:hidden; }
+    .msg.error { @apply rounded-lg bg-rose-50 px-3 py-2 text-rose-700 ring-1 ring-inset ring-rose-200; }
+
+
+    /* checkbox shown as a toggle pill */
+    .pill { @apply inline-flex cursor-pointer select-none items-center rounded-full border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 transition hover:border-slate-400 has-checked:border-indigo-600 has-checked:bg-indigo-600 has-checked:text-white has-focus-visible:ring-2 has-focus-visible:ring-indigo-500 has-focus-visible:ring-offset-2; }
+
+    /* matches */
+    .job-card { @apply flex gap-4 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm transition hover:border-slate-300 hover:shadow-md; }
+    .score-ring { @apply relative grid size-14 shrink-0 place-items-center rounded-full;
+      background: conic-gradient(var(--c) calc(var(--p) * 1%), var(--color-slate-200) 0); }
+    .score-ring::before { content: ""; @apply absolute inset-[5px] rounded-full bg-white; }
+    .score-ring span { @apply relative text-lg font-bold; }
+    .score-ring.high { --c: var(--color-emerald-500); @apply text-emerald-700; }
+    .score-ring.mid  { --c: var(--color-amber-500);   @apply text-amber-700; }
+    .score-ring.low  { --c: var(--color-slate-400);   @apply text-slate-500; }
+    .meta { @apply inline-flex items-center rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600; }
+    .skill-have { @apply inline-flex rounded-md bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700 ring-1 ring-inset ring-emerald-200; }
+    .skill-miss { @apply inline-flex rounded-md bg-orange-50 px-2 py-0.5 text-xs font-medium text-orange-700 ring-1 ring-inset ring-orange-200; }
+    .empty { @apply rounded-2xl border-2 border-dashed border-slate-200 bg-white/60 px-6 py-12 text-center text-sm text-slate-500; }
+  }
 </style>
 </head>
-<body>
-<header>
-  <h1>JobScout</h1>
-  <div id="who" class="muted"></div>
-</header>
-<main>
-  <!-- Signed out -->
-  <section id="auth" class="card hidden">
-    <h2>Sign in</h2>
-    <p class="muted">New here? Enter an email and password, then click "Create account".</p>
-    <label for="email">Email</label>
-    <input id="email" type="email" autocomplete="email">
-    <label for="password">Password</label>
-    <input id="password" type="password" autocomplete="current-password" minlength="6">
-    <div class="row">
-      <button id="signin">Sign in</button>
-      <button id="signup" class="secondary">Create account</button>
+<body class="min-h-screen bg-[radial-gradient(ellipse_80%_40%_at_50%_-10%,rgba(99,102,241,0.12),transparent)]">
+
+<header class="sticky top-0 z-20 border-b border-slate-200/70 bg-white/75 backdrop-blur-md">
+  <div class="mx-auto flex h-16 max-w-6xl items-center justify-between px-4 sm:px-6">
+    <div class="flex items-center gap-2.5">
+      <div class="grid size-9 place-items-center rounded-xl bg-gradient-to-br from-indigo-500 to-violet-600 text-white shadow-md shadow-indigo-500/30">
+        <svg class="size-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      </div>
+      <div>
+        <div class="text-lg font-bold tracking-tight">JobScout</div>
+        <div class="-mt-1 hidden text-xs text-slate-500 sm:block">Jobs that fit your resume</div>
+      </div>
     </div>
-    <div id="auth-msg" class="msg"></div>
+    <div id="who" class="flex items-center gap-3 text-sm text-slate-600"></div>
+  </div>
+</header>
+
+<main class="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-10">
+
+  <!-- Signed out -->
+  <section id="auth" class="hidden">
+    <div class="grid items-center gap-10 py-6 lg:grid-cols-2 lg:py-12">
+      <div>
+        <span class="inline-flex items-center gap-1.5 rounded-full bg-indigo-50 px-3 py-1 text-xs font-semibold text-indigo-700 ring-1 ring-inset ring-indigo-200">AI job matching · India</span>
+        <h1 class="mt-5 text-4xl font-extrabold tracking-tight text-slate-900 sm:text-5xl">
+          Find jobs that <span class="bg-gradient-to-r from-indigo-600 to-violet-600 bg-clip-text text-transparent">actually fit</span> your resume.
+        </h1>
+        <p class="mt-4 max-w-lg text-lg text-slate-600">Upload your resume once. JobScout searches company job boards, scores every fresh posting against your experience and tells you what to tweak.</p>
+        <ul class="mt-8 space-y-3 text-slate-700">
+          <li class="flex gap-3"><span class="grid size-6 shrink-0 place-items-center rounded-full bg-emerald-100 text-emerald-700">✓</span>Job titles picked from your resume automatically</li>
+          <li class="flex gap-3"><span class="grid size-6 shrink-0 place-items-center rounded-full bg-emerald-100 text-emerald-700">✓</span>Filter by city, full-time or internship</li>
+          <li class="flex gap-3"><span class="grid size-6 shrink-0 place-items-center rounded-full bg-emerald-100 text-emerald-700">✓</span>A match score and resume tweaks for every job</li>
+        </ul>
+      </div>
+      <div class="card mx-auto w-full max-w-md p-8 shadow-xl shadow-slate-200/60">
+        <h2 class="text-xl font-bold tracking-tight">Welcome to JobScout</h2>
+        <p class="muted mt-1">Sign in or create an account in one click. No password to remember.</p>
+        <button id="google" class="btn-secondary mt-6 w-full py-2.5 text-base">
+          <svg class="size-5" viewBox="0 0 48 48" aria-hidden="true">
+            <path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/>
+            <path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/>
+            <path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/>
+            <path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/>
+          </svg>
+          Continue with Google
+        </button>
+        <p class="mt-4 text-center text-xs text-slate-400">We only use your Google account to sign you in.</p>
+        <div id="auth-msg" class="msg"></div>
+      </div>
+    </div>
   </section>
 
   <!-- Signed in -->
-  <section id="resume" class="card hidden">
-    <h2>Your resume</h2>
-    <div id="resume-status" class="muted"></div>
-    <label for="file">Resume (PDF or DOCX, max 5 MB)</label>
-    <input id="file" type="file" accept=".pdf,.docx">
-    <label for="years">Years of professional experience</label>
-    <input id="years" type="number" min="0" max="50" step="0.5" value="0">
-    <div class="row">
-      <button id="upload">Upload</button>
-      <span class="muted">A new resume re-scores every job and suggests new job titles.</span>
-    </div>
-    <div id="resume-msg" class="msg"></div>
-  </section>
+  <div class="grid items-start gap-6 lg:grid-cols-[minmax(0,380px)_minmax(0,1fr)]">
+    <aside class="space-y-6">
+      <section id="resume" class="card hidden">
+        <h2 class="card-title">
+          <span class="card-icon"><svg class="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/></svg></span>
+          Your resume
+        </h2>
+        <div id="resume-status" class="muted mt-3"></div>
+        <label class="relative mt-4 flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-300 bg-slate-50/60 px-4 py-6 text-center transition hover:border-indigo-400 hover:bg-indigo-50/40 has-focus-visible:border-indigo-500">
+          <input id="file" type="file" accept=".pdf,.docx" class="absolute inset-0 cursor-pointer opacity-0">
+          <svg class="size-7 text-slate-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4m0 0-4 4m4-4 4 4"/><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+          <span id="file-name" class="mt-2 text-sm font-medium text-slate-700">Drop your resume or click to choose</span>
+          <span class="mt-0.5 text-xs text-slate-500">PDF or DOCX, max 5 MB</span>
+        </label>
+        <button id="upload" class="btn mt-4 w-full">Upload resume</button>
+        <p class="mt-2 text-xs text-slate-500">We read your resume to pick the job titles to search for. A new resume re-scores every job.</p>
+        <div id="resume-msg" class="msg"></div>
+      </section>
 
-  <section id="prefs" class="card hidden">
-    <h2>What to search for</h2>
-    <label>Job titles (remove with ×)</label>
-    <div id="kw-tags" class="tags"></div>
-    <div class="row" style="margin-top:8px">
-      <input id="kw-new" placeholder="Add a job title, e.g. Data Analyst" maxlength="40">
-      <button id="kw-add" class="secondary">Add</button>
-    </div>
-    <label>More suggestions from your resume (click to add)</label>
-    <div id="kw-suggest" class="tags"></div>
-    <div class="row" style="margin-top:6px"><button id="kw-refresh" class="secondary">Suggest again</button></div>
+      <section id="prefs" class="card hidden">
+        <div class="flex items-center justify-between gap-2">
+          <h2 class="card-title">
+            <span class="card-icon"><svg class="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M7 12h10M10 18h4"/></svg></span>
+            Your search
+          </h2>
+          <span id="prefs-dirty" class="text-xs font-semibold text-amber-600"></span>
+        </div>
 
-    <label>Locations (none ticked = anywhere in India)</label>
-    <div id="loc-checks" class="checks"></div>
-    <label>Job type</label>
-    <div id="type-checks" class="checks"></div>
+        <label class="field-label" for="years">Years of professional experience</label>
+        <input id="years" class="input w-28" type="number" min="0" max="50" step="0.5" value="0">
 
-    <div class="row">
-      <button id="prefs-save">Save preferences</button>
-      <span id="prefs-dirty" class="muted"></span>
-    </div>
-    <div id="prefs-msg" class="msg"></div>
-  </section>
+        <div class="field-label">Locations <span class="font-normal text-slate-400">· none = anywhere in India</span></div>
+        <div id="loc-checks" class="flex flex-wrap gap-2"></div>
+        <div class="field-label">Job type</div>
+        <div id="type-checks" class="flex flex-wrap gap-2"></div>
 
-  <section id="companies" class="card hidden">
-    <h2>Preferred companies</h2>
-    <p class="muted" style="margin-top:0">Their matching jobs are always scored, even beyond the usual limit, and shown first.</p>
-    <div class="row" style="margin-top:0">
-      <input id="co-name" placeholder="Company name, e.g. Notion" maxlength="60">
-      <button id="co-add">Add</button>
-    </div>
-    <div id="co-msg" class="msg"></div>
-    <div id="co-list" style="margin-top:10px"></div>
-  </section>
+        <div class="field-label">Job titles we search for <span class="font-normal text-slate-400">· from your resume</span></div>
+        <div id="kw-tags" class="flex flex-wrap gap-1.5"></div>
 
-  <section id="results" class="card hidden">
-    <div class="row" style="justify-content:space-between;margin-top:0">
-      <h2 style="margin:0">Your matches</h2>
-      <button id="score">Score new jobs now</button>
-    </div>
-    <div id="score-msg" class="msg muted"></div>
-    <div id="jobs"></div>
-  </section>
+        <button id="prefs-save" class="btn mt-6 w-full">Save</button>
+        <div id="prefs-msg" class="msg"></div>
+      </section>
+    </aside>
+
+    <section id="results" class="hidden">
+      <div class="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 class="text-2xl font-bold tracking-tight">Your matches <span id="match-count" class="ml-1 align-middle text-base font-semibold text-slate-400"></span></h2>
+          <p class="muted mt-1">Best fit first.</p>
+        </div>
+        <button id="score" class="btn">
+          <svg class="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>
+          Score new jobs now
+        </button>
+      </div>
+      <div id="score-msg" class="msg"></div>
+      <div id="jobs" class="mt-5 space-y-4"></div>
+    </section>
+  </div>
 </main>
 
 <script>
 const $ = (id) => document.getElementById(id);
 let sb, session = null, pollTimer = null;
-// The user's search preferences as edited on the page (saved with "Save preferences").
-let prefs = { keywords: [], locations: [], job_types: ["full_time"] }, suggestions = [], options = null;
+// The user's search preferences as edited on the page (saved with "Save").
+// Job titles aren't edited here: they come from the resume.
+let prefs = { locations: [], job_types: ["full_time"] }, keywords = [], options = null;
 
 // Build elements with textContent only: job data comes from outside sources,
 // so it must never be parsed as HTML.
@@ -163,44 +201,34 @@ async function init() {
   sb.auth.onAuthStateChange((_event, s) => { session = s; render(); });
   session = (await sb.auth.getSession()).data.session;
   render();
+  showOAuthError();
 }
 
-// Read and check the form first. Supabase treats a sign-up with an empty
-// email as an *anonymous* sign-up ("Anonymous sign-ins are disabled"), and
-// browser autofill can show text the page can't read until you click in.
-function credentials() {
-  const email = $("email").value.trim();
-  const password = $("password").value;
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    msg("auth-msg", "Enter your email address (if it was autofilled, click into the field first).", true);
-    return null;
-  }
-  if (password.length < 6) {
-    msg("auth-msg", "Password must be at least 6 characters.", true);
-    return null;
-  }
-  return { email, password };
-}
-
-$("signin").onclick = async () => {
-  const creds = credentials();
-  if (!creds) return;
-  msg("auth-msg", "Signing in...");
-  const { error } = await sb.auth.signInWithPassword(creds);
-  msg("auth-msg", error ? error.message : "", !!error);
-};
-
-$("signup").onclick = async () => {
-  const creds = credentials();
-  if (!creds) return;
-  msg("auth-msg", "Creating account...");
-  const { data, error } = await sb.auth.signUp({
-    ...creds,
-    options: { emailRedirectTo: window.location.origin },
+// Google sign-in via Supabase: the browser goes to Google and comes back to
+// this page with a session (the Supabase client reads it from the URL).
+// Google accounts are already verified, so there is no confirmation email.
+$("google").onclick = async () => {
+  $("google").disabled = true;
+  msg("auth-msg", "Redirecting to Google...");
+  const { error } = await sb.auth.signInWithOAuth({
+    provider: "google",
+    options: { redirectTo: window.location.origin },
   });
-  if (error) return msg("auth-msg", error.message, true);
-  if (!data.session) msg("auth-msg", "Check your email for a confirmation link, then sign in.");
+  if (error) {
+    msg("auth-msg", error.message, true);
+    $("google").disabled = false;
+  }
 };
+
+// If sign-in failed or was cancelled, Supabase sends the user back with
+// error_description in the URL: show it, then tidy the URL.
+function showOAuthError() {
+  const params = new URLSearchParams(window.location.search + "&" + window.location.hash.slice(1));
+  const err = params.get("error_description");
+  if (!err) return;
+  msg("auth-msg", `Google sign-in failed: ${err}`, true);
+  history.replaceState(null, "", window.location.pathname);
+}
 
 async function signOut() { await sb.auth.signOut(); }
 
@@ -208,13 +236,16 @@ async function signOut() { await sb.auth.signOut(); }
 async function render() {
   const signedIn = !!session;
   $("auth").classList.toggle("hidden", signedIn);
-  for (const id of ["resume", "companies", "results"]) $(id).classList.toggle("hidden", !signedIn);
-  if (!signedIn) $("prefs").classList.add("hidden");
+  for (const id of ["resume", "prefs", "results"]) $(id).classList.toggle("hidden", !signedIn);
   $("who").replaceChildren();
   clearTimeout(pollTimer);
   if (!signedIn) return;
 
-  $("who").append(session.user.email + "  ", el("button", { className: "secondary", textContent: "Sign out", onclick: signOut }));
+  const initial = (session.user.email || "?")[0].toUpperCase();
+  $("who").append(
+    el("span", { className: "hidden max-w-[220px] truncate sm:inline", textContent: session.user.email }),
+    el("span", { className: "grid size-8 place-items-center rounded-full bg-indigo-100 text-sm font-semibold text-indigo-700", textContent: initial }),
+    el("button", { className: "btn-ghost", textContent: "Sign out", onclick: signOut }));
   await refresh();
 }
 
@@ -222,24 +253,35 @@ async function refresh() {
   try {
     const me = await api("/api/me");
     if (me.has_resume) {
-      $("resume-status").textContent =
-        `Current: ${me.resume_file_name} · ${me.resume_chars.toLocaleString()} characters of text · ` +
-        `${me.years_experience} years experience · updated ${new Date(me.updated_at).toLocaleString()}`;
-      $("years").value = me.years_experience;
+      $("resume-status").replaceChildren(
+        el("div", { className: "flex items-center gap-2 rounded-lg bg-emerald-50 px-3 py-2 text-emerald-800 ring-1 ring-inset ring-emerald-200" },
+          el("span", { textContent: "✓" }),
+          el("span", { className: "truncate font-medium", textContent: me.resume_file_name })),
+        el("div", { className: "mt-2 text-xs text-slate-500",
+          textContent: `${me.resume_chars.toLocaleString()} characters · ${me.years_experience} yrs experience · ` +
+                       `updated ${new Date(me.updated_at).toLocaleDateString()}` }));
     } else {
-      $("resume-status").textContent = "No resume yet. Upload one to get scored matches.";
+      $("resume-status").textContent = "No resume yet. Set your years of experience below, then upload.";
     }
-    $("prefs").classList.toggle("hidden", !me.has_resume);
     options = me.options;
     // Don't overwrite edits the user hasn't saved yet (refresh runs while polling).
     if (!$("prefs-dirty").textContent) {
-      prefs = { keywords: me.keywords, locations: me.locations, job_types: me.job_types };
+      prefs = { locations: me.locations, job_types: me.job_types };
+      if (me.has_resume) $("years").value = me.years_experience;
     }
-    suggestions = me.suggested_keywords;
+    keywords = me.keywords;
+    $("prefs-save").disabled = !me.has_resume;
     renderPrefs();
-    renderCompanies(me.companies);
     $("score").disabled = !me.has_resume || me.scoring;
-    msg("score-msg", me.scoring ? "Scoring in progress - new results appear below as they arrive." : "");
+    if (me.scoring) {
+      $("score-msg").replaceChildren(
+        el("div", { className: "flex items-center gap-2 rounded-lg bg-indigo-50 px-3 py-2 text-indigo-800 ring-1 ring-inset ring-indigo-200" },
+          el("span", { className: "size-3.5 animate-spin rounded-full border-2 border-indigo-300 border-t-indigo-700" }),
+          "Scoring in progress - new results appear below as they arrive."));
+      $("score-msg").classList.remove("error");
+    } else {
+      msg("score-msg", "");
+    }
     await loadMatches(me.has_resume);
     if (me.scoring) pollTimer = setTimeout(refresh, 5000);  // poll until the run ends
   } catch (e) {
@@ -249,74 +291,45 @@ async function refresh() {
 
 // ---------- search preferences ----------
 function markDirty() {
-  $("prefs-dirty").textContent = "Unsaved changes";
+  $("prefs-dirty").textContent = "● Unsaved changes";
   renderPrefs();
 }
 
 function renderPrefs() {
   if (!options) return;
-  // Selected keywords: chip with an × to remove.
-  $("kw-tags").replaceChildren(...prefs.keywords.map((k) =>
-    el("span", { className: "tag" }, k,
-      el("button", { textContent: "×", title: `Remove ${k}`,
-        onclick: () => { prefs.keywords = prefs.keywords.filter((x) => x !== k); markDirty(); } }))));
-  if (!prefs.keywords.length) {
-    $("kw-tags").append(el("span", { className: "muted", textContent: "No titles yet - default software roles are used. Add some or pick from the suggestions." }));
+  // Job titles: read-only, picked by Gemini from the resume.
+  $("kw-tags").replaceChildren(...keywords.map((k) =>
+    el("span", { className: "inline-flex rounded-md bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-700 ring-1 ring-inset ring-indigo-200", textContent: k })));
+  if (!keywords.length) {
+    $("kw-tags").append(el("span", { className: "muted", textContent: "Upload your resume and we'll pick these for you." }));
   }
-  // Suggestions not already selected: click to add.
-  const chosen = new Set(prefs.keywords.map((k) => k.toLowerCase()));
-  const rest = suggestions.filter((s) => !chosen.has(s.toLowerCase()));
-  $("kw-suggest").replaceChildren(...rest.map((s) =>
-    el("span", { className: "tag suggest", textContent: "+ " + s, title: `Add ${s}`,
-      onclick: () => { prefs.keywords.push(s); markDirty(); } })));
-  if (!rest.length) $("kw-suggest").append(el("span", { className: "muted", textContent: "None left." }));
 
   const checks = (container, choices, list) => $(container).replaceChildren(
     ...Object.entries(choices).map(([value, label]) => {
-      const box = el("input", { type: "checkbox", checked: prefs[list].includes(value) });
+      const box = el("input", { type: "checkbox", className: "sr-only", checked: prefs[list].includes(value) });
       box.onchange = () => {
         prefs[list] = box.checked ? [...prefs[list], value] : prefs[list].filter((x) => x !== value);
         markDirty();
       };
-      return el("label", {}, box, label);
+      return el("label", { className: "pill" }, box, label);
     }));
   checks("loc-checks", options.locations, "locations");
   checks("type-checks", options.job_types, "job_types");
 }
 
-function addKeyword() {
-  const k = $("kw-new").value.trim().replace(/\s+/g, " ");
-  if (!k) return;
-  if (!prefs.keywords.some((x) => x.toLowerCase() === k.toLowerCase())) prefs.keywords.push(k);
-  $("kw-new").value = "";
-  markDirty();
-}
-$("kw-add").onclick = addKeyword;
-$("kw-new").onkeydown = (e) => { if (e.key === "Enter") addKeyword(); };
-
-$("kw-refresh").onclick = async () => {
-  $("kw-refresh").disabled = true;
-  msg("prefs-msg", "Asking Gemini for suggestions...");
-  try {
-    suggestions = (await api("/api/keywords/suggest", { method: "POST" })).suggested_keywords;
-    msg("prefs-msg", "");
-    await refresh();
-  } catch (e) {
-    msg("prefs-msg", e.message, true);
-  } finally {
-    $("kw-refresh").disabled = false;
-  }
-};
+$("years").oninput = markDirty;
 
 $("prefs-save").onclick = async () => {
   $("prefs-save").disabled = true;
+  msg("prefs-msg", "Saving...");
   try {
     const r = await api("/api/preferences", {
-      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(prefs),
+      method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...prefs, years_experience: Number($("years").value) || 0 }),
     });
-    prefs.keywords = r.keywords;
     $("prefs-dirty").textContent = "";
-    msg("prefs-msg", 'Saved. Matches below now follow these filters; click "Score new jobs now" to find more.');
+    msg("prefs-msg", r.warning ||
+      'Saved. Matches now follow these settings; click "Score new jobs now" to find more.', !!r.warning);
     await refresh();
   } catch (e) {
     msg("prefs-msg", e.message, true);
@@ -325,83 +338,68 @@ $("prefs-save").onclick = async () => {
   }
 };
 
-// ---------- preferred companies ----------
-function renderCompanies(companies) {
-  $("co-list").replaceChildren(...companies.map((c) =>
-    el("div", { className: "co" },
-      el("span", { textContent: `${c.name} ` },
-        el("span", { className: "muted", textContent: `${c.job_count ?? "?"} open jobs worldwide` })),
-      el("button", { className: "secondary", textContent: "Remove", onclick: () => removeCompany(c.key) }))));
-  if (!companies.length) $("co-list").append(el("p", { className: "muted", textContent: "None yet." }));
-}
-
-async function addCompany() {
-  const name = $("co-name").value.trim();
-  if (!name) return;
-  $("co-add").disabled = true;
-  msg("co-msg", `Looking for ${name}'s job board...`);
-  try {
-    const r = await api("/api/companies", {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }),
-    });
-    renderCompanies(r.companies);
-    $("co-name").value = "";
-    msg("co-msg", `Added ${name}. Its matching jobs are scored on the next run.`);
-  } catch (e) {
-    msg("co-msg", e.message, true);
-  } finally {
-    $("co-add").disabled = false;
-  }
-}
-$("co-add").onclick = addCompany;
-$("co-name").onkeydown = (e) => { if (e.key === "Enter") addCompany(); };
-
-async function removeCompany(key) {
-  try {
-    renderCompanies((await api(`/api/companies/${encodeURIComponent(key)}`, { method: "DELETE" })).companies);
-    msg("co-msg", "");
-    await loadMatches(true);
-  } catch (e) {
-    msg("co-msg", e.message, true);
-  }
-}
-
 // ---------- matches ----------
 function scoreClass(s) { return s >= 70 ? "high" : s >= 50 ? "mid" : "low"; }
 
 const TYPE_LABEL = { full_time: "Full-time", intern: "Internship" };
 
+function jobCard(j) {
+  const ring = el("div", { className: "score-ring " + scoreClass(j.match_score), title: "Match score" },
+    el("span", { textContent: j.match_score }));
+  ring.style.setProperty("--p", Math.max(0, Math.min(100, Number(j.match_score) || 0)));
+
+  const meta = [j.location, TYPE_LABEL[j.employment_type], `posted ${j.posted_at}`,
+                `skills fit ${j.skills_fit}`, `needs ${j.years_required}+ yrs`]
+    .filter(Boolean).map((t) => el("span", { className: "meta", textContent: t }));
+
+  const skills = el("div", { className: "mt-3 flex flex-wrap gap-1.5" },
+    ...j.matching_skills.map((s) => el("span", { className: "skill-have", textContent: s })),
+    ...j.missing_skills.map((s) => el("span", { className: "skill-miss", textContent: "missing: " + s })));
+
+  const tweaks = el("details", { className: "group mt-3" },
+    el("summary", { className: "inline-flex cursor-pointer list-none items-center gap-1 text-sm font-semibold text-indigo-600 hover:text-indigo-700",
+      textContent: `Resume tweaks (${j.resume_tweaks.length})` }),
+    el("ul", { className: "mt-2 space-y-1.5 rounded-xl bg-slate-50 p-4 text-sm text-slate-700" },
+      ...j.resume_tweaks.map((t) => el("li", { className: "flex gap-2" },
+        el("span", { className: "text-indigo-500", textContent: "→" }), el("span", { textContent: t })))));
+
+  return el("article", { className: "job-card" },
+    ring,
+    el("div", { className: "min-w-0 flex-1" },
+      el("div", { className: "flex flex-wrap items-center gap-2" },
+        el("a", { href: j.url, target: "_blank", rel: "noopener",
+          className: "text-base font-semibold text-slate-900 hover:text-indigo-600", textContent: j.title })),
+      el("div", { className: "text-sm font-medium text-slate-600", textContent: j.company }),
+      el("div", { className: "mt-2 flex flex-wrap gap-1.5" }, ...meta),
+      ...(j.summary ? [el("p", { className: "mt-3 text-sm text-slate-700", textContent: j.summary })] : []),
+      skills, tweaks));
+}
+
 async function loadMatches(hasResume) {
   const { matches: jobs, hidden_by_filters: hidden } = await api("/api/matches");
   const list = $("jobs");
   list.replaceChildren();
+  $("match-count").textContent = jobs.length ? `(${jobs.length})` : "";
   if (hidden) {
-    list.append(el("p", { className: "muted",
+    list.append(el("div", { className: "rounded-lg bg-slate-100 px-3 py-2 text-sm text-slate-600",
       textContent: `${hidden} scored job(s) hidden because they don't fit your current filters.` }));
   }
   if (!jobs.length) {
-    list.append(el("p", { className: "muted",
-      textContent: hasResume ? 'No matches yet. Click "Score new jobs now".' : "Upload your resume to start." }));
+    list.append(el("div", { className: "empty" },
+      el("div", { className: "text-3xl", textContent: hasResume ? "🔍" : "📄" }),
+      el("div", { className: "mt-2 font-semibold text-slate-700",
+        textContent: hasResume ? "No matches yet" : "Upload your resume to start" }),
+      el("div", { className: "mt-1",
+        textContent: hasResume ? 'Click "Score new jobs now" to find jobs that fit.' : "We'll pick job titles from it and score fresh postings for you." })));
     return;
   }
-  for (const j of jobs) {
-    const chips = el("div", { className: "chips" },
-      ...j.matching_skills.map((s) => el("span", { className: "have", textContent: s })),
-      ...j.missing_skills.map((s) => el("span", { className: "miss", textContent: "missing: " + s })));
-    const tweaks = el("details", {}, el("summary", { textContent: "Resume tweaks" }),
-      el("ul", {}, ...j.resume_tweaks.map((t) => el("li", { textContent: t }))));
-    list.append(el("div", { className: "job" },
-      el("div", { className: "score " + scoreClass(j.match_score), textContent: j.match_score }),
-      el("div", {},
-        el("a", { href: j.url, target: "_blank", rel: "noopener", textContent: `${j.title} @ ${j.company}` }),
-        ...(j.is_preferred ? [el("span", { className: "badge", textContent: "Preferred" })] : []),
-        el("div", { className: "muted",
-          textContent: `${j.location} · ${TYPE_LABEL[j.employment_type] || ""} · posted ${j.posted_at} · ` +
-                       `skills fit ${j.skills_fit}, needs ${j.years_required}+ yrs` }),
-        el("div", { textContent: j.summary || "" }),
-        chips, tweaks)));
-  }
+  list.append(...jobs.map(jobCard));
 }
+
+$("file").onchange = () => {
+  const f = $("file").files[0];
+  $("file-name").textContent = f ? f.name : "Drop your resume or click to choose";
+};
 
 $("upload").onclick = async () => {
   const file = $("file").files[0];
@@ -414,10 +412,11 @@ $("upload").onclick = async () => {
   try {
     const r = await api("/api/resume", { method: "POST", body: form });
     msg("resume-msg", r.warning ||
-      `Saved - read ${r.resume_chars.toLocaleString()} characters. Check the job titles below, then save and score.`,
+      `Saved - read ${r.resume_chars.toLocaleString()} characters. Check the job titles, then save and score.`,
       !!r.warning);
     $("prefs-dirty").textContent = "";  // the server just set fresh keywords
     $("file").value = "";
+    $("file").onchange();
     await refresh();
   } catch (e) {
     msg("resume-msg", e.message, true);

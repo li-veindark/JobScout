@@ -3,12 +3,9 @@ db.py - JobScout's memory, in Postgres hosted on Supabase.
 
 Tables:
 - jobs             shared: every posting some user's filters matched
-- companies        shared: job boards we fetch (seeded + added by users)
+- companies        shared: job boards we fetch (seeded from scraper.COMPANIES)
 - profiles         one per user: resume text, years, search preferences
-- user_companies   which companies each user follows ("preferred")
 - matches          one per (user, job): that user's score for that job
-- company_lookups  every "add a company" attempt; found_key NULL = not
-                   supported yet, which tells us which sources to add next
 
 Users themselves live in Supabase Auth (auth.users); per-user rows point at
 them and are deleted with them (ON DELETE CASCADE).
@@ -35,7 +32,7 @@ from scraper import city_tags, employment_type, seed_companies
 
 load_dotenv(Path(__file__).parent / ".env")
 
-TABLES = ["jobs", "companies", "profiles", "user_companies", "matches", "company_lookups"]
+TABLES = ["jobs", "companies", "profiles", "matches"]
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS companies (
@@ -77,13 +74,6 @@ ALTER TABLE profiles ADD COLUMN IF NOT EXISTS keywords           TEXT[] NOT NULL
 ALTER TABLE profiles ADD COLUMN IF NOT EXISTS locations          TEXT[] NOT NULL DEFAULT '{}';  -- empty = anywhere in India
 ALTER TABLE profiles ADD COLUMN IF NOT EXISTS job_types          TEXT[] NOT NULL DEFAULT '{full_time}';
 
-CREATE TABLE IF NOT EXISTS user_companies (
-    user_id     UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
-    company_key TEXT NOT NULL REFERENCES companies(key) ON DELETE CASCADE,
-    added_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
-    PRIMARY KEY (user_id, company_key)
-);
-
 CREATE TABLE IF NOT EXISTS matches (
     user_id        UUID NOT NULL REFERENCES profiles(user_id) ON DELETE CASCADE,
     job_id         TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
@@ -97,14 +87,6 @@ CREATE TABLE IF NOT EXISTS matches (
 );
 CREATE INDEX IF NOT EXISTS matches_user_score ON matches (user_id, match_score DESC);
 
-CREATE TABLE IF NOT EXISTS company_lookups (
-    id          BIGSERIAL PRIMARY KEY,
-    user_id     UUID REFERENCES auth.users(id) ON DELETE SET NULL,
-    name        TEXT NOT NULL,
-    found_key   TEXT,                       -- NULL = not on any supported job board
-    looked_up_at TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-
 -- Supabase exposes tables in "public" through its REST API, using the public
 -- anon key the website ships with. RLS on + no policies = that API can't
 -- read or write these tables at all. Only our backend (the table owner,
@@ -112,9 +94,7 @@ CREATE TABLE IF NOT EXISTS company_lookups (
 ALTER TABLE jobs            ENABLE ROW LEVEL SECURITY;
 ALTER TABLE companies       ENABLE ROW LEVEL SECURITY;
 ALTER TABLE profiles        ENABLE ROW LEVEL SECURITY;
-ALTER TABLE user_companies  ENABLE ROW LEVEL SECURITY;
 ALTER TABLE matches         ENABLE ROW LEVEL SECURITY;
-ALTER TABLE company_lookups ENABLE ROW LEVEL SECURITY;
 """
 
 _schema_ready = False  # run the DDL once per process, not on every connection
@@ -170,67 +150,12 @@ def active_companies(conn):
         "SELECT name, source, slug FROM companies WHERE active ORDER BY name")]
 
 
-def find_company(conn, name):
-    """An already-tracked company with this name (case-insensitive), or None."""
-    return conn.execute(
-        "SELECT * FROM companies WHERE lower(name) = lower(%s) AND active LIMIT 1",
-        (name.strip(),)).fetchone()
-
-
-def add_company(conn, name, source, slug, user_id, job_count):
-    """Start tracking a board for everyone. Returns its key."""
-    key = f"{source}:{slug}"
-    conn.execute(
-        """INSERT INTO companies (key, name, source, slug, added_by, last_job_count)
-           VALUES (%s, %s, %s, %s, %s, %s)
-           ON CONFLICT (key) DO UPDATE SET active = TRUE""",
-        (key, name.strip(), source, slug, user_id, job_count))
-    conn.commit()
-    return key
-
-
 def update_company_job_counts(conn, counts):
     """counts: {company_key: number of postings fetched this run}."""
     with conn.cursor() as cur:
         cur.executemany("UPDATE companies SET last_job_count = %s WHERE key = %s",
                         [(n, key) for key, n in counts.items()])
     conn.commit()
-
-
-def log_company_lookup(conn, user_id, name, found_key):
-    conn.execute("INSERT INTO company_lookups (user_id, name, found_key) VALUES (%s, %s, %s)",
-                 (user_id, name.strip(), found_key))
-    conn.commit()
-
-
-def recent_lookup_count(conn, user_id, hours=1):
-    return conn.execute(
-        """SELECT COUNT(*) AS n FROM company_lookups
-           WHERE user_id = %s AND looked_up_at > now() - make_interval(hours => %s)""",
-        (user_id, hours)).fetchone()["n"]
-
-
-# ---------------------------------------------------------------------------
-# A user's preferred companies
-# ---------------------------------------------------------------------------
-
-def follow_company(conn, user_id, company_key):
-    conn.execute("INSERT INTO user_companies (user_id, company_key) VALUES (%s, %s) "
-                 "ON CONFLICT DO NOTHING", (user_id, company_key))
-    conn.commit()
-
-
-def unfollow_company(conn, user_id, company_key):
-    conn.execute("DELETE FROM user_companies WHERE user_id = %s AND company_key = %s",
-                 (user_id, company_key))
-    conn.commit()
-
-
-def followed_companies(conn, user_id):
-    return conn.execute(
-        """SELECT c.key, c.name, c.source, c.last_job_count
-           FROM user_companies uc JOIN companies c ON c.key = uc.company_key
-           WHERE uc.user_id = %s ORDER BY uc.added_at""", (user_id,)).fetchall()
 
 
 # ---------------------------------------------------------------------------
@@ -263,7 +188,7 @@ def upsert_jobs(conn, jobs):
 def save_profile(conn, user_id, email, resume_text, file_name, years_experience):
     """Create or replace a user's resume. Their old scores were made against
     the old resume, so they're deleted and every job gets re-scored.
-    Search preferences (keywords, locations, job types) are kept."""
+    Locations and job types are kept; the job titles are re-suggested."""
     conn.execute(
         """INSERT INTO profiles (user_id, email, resume_text, resume_file_name, years_experience)
            VALUES (%s, %s, %s, %s, %s)
@@ -277,26 +202,36 @@ def save_profile(conn, user_id, email, resume_text, file_name, years_experience)
     conn.commit()
 
 
-def save_suggestions(conn, user_id, suggestions, replace_keywords):
-    """Store Gemini's keyword suggestions. After a new resume upload
-    (replace_keywords=True) they also become the user's keywords, and the user
-    removes the ones that don't fit. A refresh only updates the suggestions,
-    so the user's own edits are kept."""
-    if replace_keywords:
-        conn.execute("UPDATE profiles SET suggested_keywords = %s, keywords = %s WHERE user_id = %s",
-                     (suggestions, suggestions, user_id))
-    else:
-        conn.execute("UPDATE profiles SET suggested_keywords = %s WHERE user_id = %s",
-                     (suggestions, user_id))
+def save_keywords(conn, user_id, keywords):
+    """The job titles searched for: Gemini's suggestions from the resume."""
+    conn.execute("UPDATE profiles SET suggested_keywords = %s, keywords = %s WHERE user_id = %s",
+                 (keywords, keywords, user_id))
     conn.commit()
 
 
-def save_preferences(conn, user_id, keywords, locations, job_types):
+def save_preferences(conn, user_id, years_experience, locations, job_types):
     """Changing filters keeps existing scores (same resume); the matches
     page just shows the ones that fit the new filters."""
     conn.execute(
-        "UPDATE profiles SET keywords = %s, locations = %s, job_types = %s WHERE user_id = %s",
-        (keywords, locations, job_types, user_id))
+        """UPDATE profiles SET years_experience = %s, locations = %s, job_types = %s
+           WHERE user_id = %s""",
+        (years_experience, locations, job_types, user_id))
+    conn.commit()
+
+
+def rescale_matches(conn, user_id, score_fn):
+    """Recompute every match score after the user's years of experience change.
+    Gemini's judgements (skills_fit, years_required) don't depend on the years,
+    so only the code-side formula is re-run: no LLM calls."""
+    rows = conn.execute("SELECT job_id, skills_fit, years_required FROM matches WHERE user_id = %s",
+                        (user_id,)).fetchall()
+    for r in rows:
+        score = score_fn(r["skills_fit"], r["years_required"])
+        conn.execute(
+            """UPDATE matches SET match_score = %s,
+                      result = jsonb_set(result, '{match_score}', to_jsonb(%s::int))
+               WHERE user_id = %s AND job_id = %s""",
+            (score, score, user_id, r["job_id"]))
     conn.commit()
 
 
@@ -309,20 +244,15 @@ def get_profile(conn, user_id):
 
 
 def users_to_score(conn, user_ids=None):
-    """Profiles with a resume, with their preferences and followed companies.
+    """Profiles with a resume, with their preferences.
     user_ids=None means everyone (the scheduled run)."""
-    sql = """SELECT p.user_id, p.email, p.resume_text, p.years_experience,
-                    p.keywords, p.locations, p.job_types,
-                    COALESCE(array_agg(uc.company_key) FILTER (WHERE uc.company_key IS NOT NULL),
-                             '{}') AS preferred
-             FROM profiles p LEFT JOIN user_companies uc ON uc.user_id = p.user_id
-             WHERE_CLAUSE
-             GROUP BY p.user_id"""
-    # (str.replace, not .format: the SQL itself contains '{}')
-    rows = (conn.execute(sql.replace("WHERE_CLAUSE", "WHERE p.user_id = ANY(%s)"), (list(user_ids),))
-            if user_ids else conn.execute(sql.replace("WHERE_CLAUSE", "")))
-    return [{**r, "user_id": str(r["user_id"]), "years_experience": float(r["years_experience"]),
-             "preferred": set(r["preferred"])} for r in rows]
+    sql = """SELECT user_id, email, resume_text, years_experience,
+                    keywords, locations, job_types
+             FROM profiles"""
+    rows = (conn.execute(sql + " WHERE user_id = ANY(%s)", (list(user_ids),))
+            if user_ids else conn.execute(sql))
+    return [{**r, "user_id": str(r["user_id"]), "years_experience": float(r["years_experience"])}
+            for r in rows]
 
 
 # ---------------------------------------------------------------------------
@@ -350,18 +280,16 @@ def save_match(conn, user_id, job_id, match):
 
 
 def get_matches(conn, user_id):
-    """All of a user's scored jobs with job details, preferred companies first,
-    then by score. app.py filters them to the user's current preferences."""
+    """All of a user's scored jobs with job details, best first.
+    app.py filters them to the user's current preferences."""
     return conn.execute(
         """SELECT m.match_score, m.skills_fit, m.years_required, m.result, m.scored_at,
                   j.title, j.company, j.location, j.url, j.posted_at,
-                  j.employment_type, j.city_tags,
-                  (uc.company_key IS NOT NULL) AS is_preferred
+                  j.employment_type, j.city_tags
            FROM matches m
            JOIN jobs j ON j.id = m.job_id
-           LEFT JOIN user_companies uc ON uc.user_id = m.user_id AND uc.company_key = j.company_key
            WHERE m.user_id = %s
-           ORDER BY is_preferred DESC, m.match_score DESC, j.posted_at DESC""",
+           ORDER BY m.match_score DESC, j.posted_at DESC""",
         (user_id,)).fetchall()
 
 
