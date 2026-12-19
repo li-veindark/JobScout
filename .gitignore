@@ -1,7 +1,5 @@
-# Secrets / personal data - never commit
+# Secrets - never commit
 .env
-data/resume.txt
-*.db
 
 # Virtual environment
 venv/
@@ -10,9 +8,6 @@ venv/
 # Python cache
 __pycache__/
 *.pyc
-
-# Generated results (re-created on every run)
-output/
 
 # Editor / OS clutter
 .vscode/

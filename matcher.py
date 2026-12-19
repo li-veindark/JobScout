@@ -1,19 +1,15 @@
 """
-matcher.py - score one job against my resume using Gemini.
+matcher.py - score one job against one user's resume using Gemini.
 
 How it works:
-1. Build a prompt with my resume + the job description.
+1. Build a prompt with the resume + the job description.
 2. Ask Gemini for STRUCTURED output: we pass a Pydantic model (MatchResult)
    as the response schema, so Gemini is forced to return JSON in exactly
    that shape. No fragile "please reply in JSON" + regex parsing.
-3. Return a plain dict, so main.py (and later a LangChain tool / FastAPI
-   endpoint) can use it directly.
+3. Return a plain dict for graph.py's score node to save.
 
 The model only SUGGESTS resume tweaks. It never writes the resume and the
-prompt forbids inventing experience I don't have.
-
-Run it on its own to score the first 2 scraped jobs:
-    python matcher.py
+prompt forbids inventing experience the candidate doesn't have.
 """
 
 import os
@@ -47,16 +43,14 @@ FALLBACK_CODES = {404, 429, 500, 502, 503, 504}
 ROUNDS = 3
 BACKOFF_BASE_SECONDS = 2
 REQUEST_TIMEOUT_SECONDS = 30    # a hung call counts as "unavailable" too
-RESUME_PATH = Path(__file__).parent / "data" / "resume.txt"
 MAX_JD_CHARS = 8000             # long JDs are mostly boilerplate; saves tokens
 TEMPERATURE = 0.2               # low = more consistent scores between runs
 
-# My real experience. Set here rather than letting the LLM work it out from
-# resume dates (it misread them in early runs). Update as time passes.
-CANDIDATE_YEARS = 1.5
-
 # Experience-gap penalty, applied in Python (see final_score):
-#   gap = years the job requires - CANDIDATE_YEARS
+#   gap = years the job requires - the user's years of experience
+# (Users enter their years on upload, profiles.years_experience: asking is
+#  more reliable than letting the LLM work it out from resume dates, which
+#  it misread in early runs.)
 # Each row is (max gap, multiplier). A multiplier (not a hard cap) keeps the
 # skills ranking intact inside each band, so scores don't all tie at the cap.
 GAP_MULTIPLIERS = [
@@ -84,6 +78,31 @@ class MatchResult(BaseModel):
     matching_skills: list[str] = Field(description="Skills/experience from the resume that the job asks for.")
     missing_skills: list[str] = Field(description="Important job requirements the resume does not show.")
     resume_tweaks: list[str] = Field(description="2-3 specific, honest edits to the resume for this job.")
+
+
+class KeywordSuggestions(BaseModel):
+    keywords: list[str] = Field(description="10-15 short job titles to search for, best first.")
+
+
+KEYWORDS_INSTRUCTION = """\
+You help a job seeker choose job-title keywords for a job search.
+From the resume and the years of experience, list 10-15 job titles the
+candidate could realistically apply for now, best fit first.
+
+Rules:
+- Job TITLES only, as they appear on job boards ("Backend Engineer",
+  "Data Analyst"). No skills, tools or technologies on their own.
+- Ground every title in the resume's actual experience, projects and
+  education. Do not suggest fields the resume shows nothing about.
+- Match the candidate's level: no "Senior", "Lead", "Staff" or "Principal"
+  for under 3 years of experience. Leave out level words otherwise
+  (say "Software Engineer", not "Software Engineer II").
+- Include common variants and abbreviations companies use for the same
+  role, e.g. "SDE" and "Software Development Engineer".
+- Keep each title under 4 words.
+"""
+
+MAX_KEYWORDS = 15
 
 
 # ---------------------------------------------------------------------------
@@ -120,13 +139,6 @@ Always refer to the person as "the candidate" (no names, no pronouns).
 """
 
 
-def load_resume(path=RESUME_PATH):
-    text = Path(path).read_text(encoding="utf-8").strip()
-    if not text:
-        raise ValueError(f"{path} is empty - paste your resume into it first.")
-    return text
-
-
 def build_prompt(job, resume):
     description = job["description"][:MAX_JD_CHARS]
     return f"""\
@@ -143,7 +155,7 @@ Location: {job['location']}
 
 
 # ---------------------------------------------------------------------------
-# Public entry point (main.py calls this)
+# Public entry point (graph.py's score node calls match_job)
 # ---------------------------------------------------------------------------
 
 # One client for the whole run (reuses the HTTP connection).
@@ -166,14 +178,15 @@ def get_client():
     return _client
 
 
-def call_gemini(prompt):
-    """Send the prompt. If a model is overloaded, try the next one; if all
-    are, wait (exponential backoff) and go round again, up to ROUNDS times."""
+def call_gemini(prompt, schema=MatchResult, system_instruction=SYSTEM_INSTRUCTION):
+    """Send the prompt; the reply is forced into `schema`'s JSON shape.
+    If a model is overloaded, try the next one; if all are, wait
+    (exponential backoff) and go round again, up to ROUNDS times."""
     config = types.GenerateContentConfig(
-        system_instruction=SYSTEM_INSTRUCTION,
+        system_instruction=system_instruction,
         temperature=TEMPERATURE,
         response_mime_type="application/json",
-        response_schema=MatchResult,  # forces the JSON shape
+        response_schema=schema,  # forces the JSON shape
     )
     last_error = None
     for round_no in range(ROUNDS):
@@ -198,11 +211,12 @@ def call_gemini(prompt):
     raise last_error
 
 
-def final_score(skills_fit, years_required, candidate_years=CANDIDATE_YEARS):
+def final_score(skills_fit, years_required, candidate_years):
     """The business rule: scale the skills fit down by the experience gap.
 
     Pure Python, no LLM - so it's deterministic and easy to unit-test, e.g.
-    final_score(90, 0) == 90, final_score(90, 3) == 63, final_score(90, 5) == 36
+    with 1.5 years: final_score(90, 0, 1.5) == 90, final_score(90, 3, 1.5) == 63,
+    final_score(90, 5, 1.5) == 36
     """
     gap = years_required - candidate_years
     for max_gap, multiplier in GAP_MULTIPLIERS:
@@ -211,8 +225,8 @@ def final_score(skills_fit, years_required, candidate_years=CANDIDATE_YEARS):
     return 0  # unreachable: the last row covers every gap
 
 
-def match_job(job, resume):
-    """Score one job against the resume. Returns a dict for main.py."""
+def match_job(job, resume, candidate_years):
+    """Score one job against one user's resume. Returns a plain dict."""
     response = call_gemini(build_prompt(job, resume))
     result = response.parsed  # already a MatchResult object, not raw text
     if result is None:
@@ -223,22 +237,22 @@ def match_job(job, resume):
     result.years_required = max(0, result.years_required)
     result.resume_tweaks = result.resume_tweaks[:3]
 
-    # match_score goes first so it's the first score column in the CSV.
-    return {"match_score": final_score(result.skills_fit, result.years_required),
+    return {"match_score": final_score(result.skills_fit, result.years_required, candidate_years),
             **result.model_dump()}
 
 
-if __name__ == "__main__":
-    from scraper import fetch_jobs
-
-    resume = load_resume()
-    jobs = fetch_jobs(max_jobs=2)
-    for job in jobs:
-        print(f"\n=== {job['title']} @ {job['company']} ({job['location']}) ===")
-        r = match_job(job, resume)
-        print(f"Score: {r['match_score']} (skills {r['skills_fit']}, "
-              f"needs {r['years_required']} yrs)  -  {r['summary']}")
-        print("Matching:", ", ".join(r["matching_skills"]))
-        print("Missing: ", ", ".join(r["missing_skills"]))
-        for t in r["resume_tweaks"]:
-            print(" -", t)
+def suggest_keywords(resume, years_experience):
+    """Job-title keywords for a resume, for the user to accept or remove."""
+    prompt = f"## YEARS OF EXPERIENCE\n{years_experience}\n\n## RESUME\n{resume}"
+    response = call_gemini(prompt, KeywordSuggestions, KEYWORDS_INSTRUCTION)
+    result = response.parsed
+    if result is None:
+        raise ValueError(f"Gemini returned no parseable result: {response.text!r}")
+    # Clean up: trim, drop empties and long ones, de-duplicate ignoring case.
+    seen, keywords = set(), []
+    for k in result.keywords:
+        k = " ".join(k.split())
+        if k and len(k) <= 40 and k.lower() not in seen:
+            seen.add(k.lower())
+            keywords.append(k)
+    return keywords[:MAX_KEYWORDS]

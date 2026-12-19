@@ -1,0 +1,443 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JobScout</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+  :root { --ink:#1d1d1f; --muted:#6b6b76; --line:#e4e4ea; --bg:#f7f7f9; --accent:#3d5afe; --good:#1b873f; --mid:#b26a00; --low:#9a9aa5; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif; color:var(--ink); background:var(--bg); }
+  header { display:flex; justify-content:space-between; align-items:center; padding:14px 24px; background:#fff; border-bottom:1px solid var(--line); }
+  header h1 { font-size:18px; margin:0; }
+  main { max-width:960px; margin:24px auto; padding:0 16px; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:10px; padding:20px; margin-bottom:16px; }
+  .card h2 { font-size:16px; margin:0 0 12px; }
+  label { display:block; font-size:13px; color:var(--muted); margin:10px 0 4px; }
+  input { font:inherit; padding:8px 10px; border:1px solid var(--line); border-radius:6px; width:100%; max-width:340px; }
+  button { font:inherit; padding:8px 16px; border-radius:6px; border:1px solid var(--accent); background:var(--accent); color:#fff; cursor:pointer; }
+  button.secondary { background:#fff; color:var(--accent); }
+  button:disabled { opacity:.5; cursor:default; }
+  .row { display:flex; gap:8px; margin-top:14px; flex-wrap:wrap; align-items:center; }
+  .muted { color:var(--muted); font-size:13px; }
+  .msg { margin-top:10px; font-size:14px; }
+  .msg.error { color:#c62828; }
+  .hidden { display:none; }
+  .job { border-top:1px solid var(--line); padding:14px 0; display:grid; grid-template-columns:56px 1fr; gap:12px; }
+  .job:first-child { border-top:0; }
+  .score { font-size:22px; font-weight:600; text-align:center; }
+  .score.high { color:var(--good); } .score.mid { color:var(--mid); } .score.low { color:var(--low); }
+  .job a { color:var(--ink); font-weight:600; text-decoration:none; }
+  .job a:hover { text-decoration:underline; }
+  .chips span { display:inline-block; font-size:12px; padding:1px 8px; border-radius:10px; margin:2px 4px 0 0; }
+  .chips .have { background:#e8f5ec; color:var(--good); }
+  .chips .miss { background:#fdf0e1; color:var(--mid); }
+  details { margin-top:6px; font-size:14px; } summary { cursor:pointer; color:var(--accent); }
+  .tags { display:flex; flex-wrap:wrap; gap:6px; margin-top:6px; }
+  .tag { display:inline-flex; align-items:center; gap:4px; font-size:13px; padding:3px 4px 3px 10px; border-radius:14px; background:#eef0ff; color:#23308f; }
+  .tag button { padding:0 6px; border:0; background:none; color:inherit; font-size:15px; line-height:1; }
+  .tag.suggest { background:#fff; border:1px dashed #b9c0ff; padding-right:10px; cursor:pointer; }
+  .checks { display:flex; flex-wrap:wrap; gap:6px 18px; margin-top:4px; }
+  .checks label { display:inline-flex; align-items:center; gap:6px; margin:0; color:var(--ink); font-size:14px; }
+  .checks input { width:auto; }
+  .badge { display:inline-block; font-size:11px; font-weight:600; padding:1px 7px; border-radius:8px; background:#fff3d6; color:#8a5a00; margin-left:6px; vertical-align:middle; }
+  .co { display:flex; justify-content:space-between; align-items:center; padding:6px 0; border-top:1px solid var(--line); max-width:480px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>JobScout</h1>
+  <div id="who" class="muted"></div>
+</header>
+<main>
+  <!-- Signed out -->
+  <section id="auth" class="card hidden">
+    <h2>Sign in</h2>
+    <p class="muted">New here? Enter an email and password, then click "Create account".</p>
+    <label for="email">Email</label>
+    <input id="email" type="email" autocomplete="email">
+    <label for="password">Password</label>
+    <input id="password" type="password" autocomplete="current-password" minlength="6">
+    <div class="row">
+      <button id="signin">Sign in</button>
+      <button id="signup" class="secondary">Create account</button>
+    </div>
+    <div id="auth-msg" class="msg"></div>
+  </section>
+
+  <!-- Signed in -->
+  <section id="resume" class="card hidden">
+    <h2>Your resume</h2>
+    <div id="resume-status" class="muted"></div>
+    <label for="file">Resume (PDF or DOCX, max 5 MB)</label>
+    <input id="file" type="file" accept=".pdf,.docx">
+    <label for="years">Years of professional experience</label>
+    <input id="years" type="number" min="0" max="50" step="0.5" value="0">
+    <div class="row">
+      <button id="upload">Upload</button>
+      <span class="muted">A new resume re-scores every job and suggests new job titles.</span>
+    </div>
+    <div id="resume-msg" class="msg"></div>
+  </section>
+
+  <section id="prefs" class="card hidden">
+    <h2>What to search for</h2>
+    <label>Job titles (remove with ×)</label>
+    <div id="kw-tags" class="tags"></div>
+    <div class="row" style="margin-top:8px">
+      <input id="kw-new" placeholder="Add a job title, e.g. Data Analyst" maxlength="40">
+      <button id="kw-add" class="secondary">Add</button>
+    </div>
+    <label>More suggestions from your resume (click to add)</label>
+    <div id="kw-suggest" class="tags"></div>
+    <div class="row" style="margin-top:6px"><button id="kw-refresh" class="secondary">Suggest again</button></div>
+
+    <label>Locations (none ticked = anywhere in India)</label>
+    <div id="loc-checks" class="checks"></div>
+    <label>Job type</label>
+    <div id="type-checks" class="checks"></div>
+
+    <div class="row">
+      <button id="prefs-save">Save preferences</button>
+      <span id="prefs-dirty" class="muted"></span>
+    </div>
+    <div id="prefs-msg" class="msg"></div>
+  </section>
+
+  <section id="companies" class="card hidden">
+    <h2>Preferred companies</h2>
+    <p class="muted" style="margin-top:0">Their matching jobs are always scored, even beyond the usual limit, and shown first.</p>
+    <div class="row" style="margin-top:0">
+      <input id="co-name" placeholder="Company name, e.g. Notion" maxlength="60">
+      <button id="co-add">Add</button>
+    </div>
+    <div id="co-msg" class="msg"></div>
+    <div id="co-list" style="margin-top:10px"></div>
+  </section>
+
+  <section id="results" class="card hidden">
+    <div class="row" style="justify-content:space-between;margin-top:0">
+      <h2 style="margin:0">Your matches</h2>
+      <button id="score">Score new jobs now</button>
+    </div>
+    <div id="score-msg" class="msg muted"></div>
+    <div id="jobs"></div>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let sb, session = null, pollTimer = null;
+// The user's search preferences as edited on the page (saved with "Save preferences").
+let prefs = { keywords: [], locations: [], job_types: ["full_time"] }, suggestions = [], options = null;
+
+// Build elements with textContent only: job data comes from outside sources,
+// so it must never be parsed as HTML.
+function el(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  Object.assign(node, props);
+  for (const c of children) node.append(c);
+  return node;
+}
+
+function msg(id, text, isError = false) {
+  $(id).textContent = text || "";
+  $(id).classList.toggle("error", isError);
+}
+
+async function api(path, options = {}) {
+  const res = await fetch(path, {
+    ...options,
+    headers: { ...(options.headers || {}), Authorization: `Bearer ${session.access_token}` },
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.detail || `Request failed (${res.status})`);
+  return body;
+}
+
+// ---------- auth ----------
+async function init() {
+  const cfg = await (await fetch("/api/config")).json();
+  sb = supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey);
+  sb.auth.onAuthStateChange((_event, s) => { session = s; render(); });
+  session = (await sb.auth.getSession()).data.session;
+  render();
+}
+
+// Read and check the form first. Supabase treats a sign-up with an empty
+// email as an *anonymous* sign-up ("Anonymous sign-ins are disabled"), and
+// browser autofill can show text the page can't read until you click in.
+function credentials() {
+  const email = $("email").value.trim();
+  const password = $("password").value;
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    msg("auth-msg", "Enter your email address (if it was autofilled, click into the field first).", true);
+    return null;
+  }
+  if (password.length < 6) {
+    msg("auth-msg", "Password must be at least 6 characters.", true);
+    return null;
+  }
+  return { email, password };
+}
+
+$("signin").onclick = async () => {
+  const creds = credentials();
+  if (!creds) return;
+  msg("auth-msg", "Signing in...");
+  const { error } = await sb.auth.signInWithPassword(creds);
+  msg("auth-msg", error ? error.message : "", !!error);
+};
+
+$("signup").onclick = async () => {
+  const creds = credentials();
+  if (!creds) return;
+  msg("auth-msg", "Creating account...");
+  const { data, error } = await sb.auth.signUp({
+    ...creds,
+    options: { emailRedirectTo: window.location.origin },
+  });
+  if (error) return msg("auth-msg", error.message, true);
+  if (!data.session) msg("auth-msg", "Check your email for a confirmation link, then sign in.");
+};
+
+async function signOut() { await sb.auth.signOut(); }
+
+// ---------- signed-in views ----------
+async function render() {
+  const signedIn = !!session;
+  $("auth").classList.toggle("hidden", signedIn);
+  for (const id of ["resume", "companies", "results"]) $(id).classList.toggle("hidden", !signedIn);
+  if (!signedIn) $("prefs").classList.add("hidden");
+  $("who").replaceChildren();
+  clearTimeout(pollTimer);
+  if (!signedIn) return;
+
+  $("who").append(session.user.email + "  ", el("button", { className: "secondary", textContent: "Sign out", onclick: signOut }));
+  await refresh();
+}
+
+async function refresh() {
+  try {
+    const me = await api("/api/me");
+    if (me.has_resume) {
+      $("resume-status").textContent =
+        `Current: ${me.resume_file_name} · ${me.resume_chars.toLocaleString()} characters of text · ` +
+        `${me.years_experience} years experience · updated ${new Date(me.updated_at).toLocaleString()}`;
+      $("years").value = me.years_experience;
+    } else {
+      $("resume-status").textContent = "No resume yet. Upload one to get scored matches.";
+    }
+    $("prefs").classList.toggle("hidden", !me.has_resume);
+    options = me.options;
+    // Don't overwrite edits the user hasn't saved yet (refresh runs while polling).
+    if (!$("prefs-dirty").textContent) {
+      prefs = { keywords: me.keywords, locations: me.locations, job_types: me.job_types };
+    }
+    suggestions = me.suggested_keywords;
+    renderPrefs();
+    renderCompanies(me.companies);
+    $("score").disabled = !me.has_resume || me.scoring;
+    msg("score-msg", me.scoring ? "Scoring in progress - new results appear below as they arrive." : "");
+    await loadMatches(me.has_resume);
+    if (me.scoring) pollTimer = setTimeout(refresh, 5000);  // poll until the run ends
+  } catch (e) {
+    msg("score-msg", e.message, true);
+  }
+}
+
+// ---------- search preferences ----------
+function markDirty() {
+  $("prefs-dirty").textContent = "Unsaved changes";
+  renderPrefs();
+}
+
+function renderPrefs() {
+  if (!options) return;
+  // Selected keywords: chip with an × to remove.
+  $("kw-tags").replaceChildren(...prefs.keywords.map((k) =>
+    el("span", { className: "tag" }, k,
+      el("button", { textContent: "×", title: `Remove ${k}`,
+        onclick: () => { prefs.keywords = prefs.keywords.filter((x) => x !== k); markDirty(); } }))));
+  if (!prefs.keywords.length) {
+    $("kw-tags").append(el("span", { className: "muted", textContent: "No titles yet - default software roles are used. Add some or pick from the suggestions." }));
+  }
+  // Suggestions not already selected: click to add.
+  const chosen = new Set(prefs.keywords.map((k) => k.toLowerCase()));
+  const rest = suggestions.filter((s) => !chosen.has(s.toLowerCase()));
+  $("kw-suggest").replaceChildren(...rest.map((s) =>
+    el("span", { className: "tag suggest", textContent: "+ " + s, title: `Add ${s}`,
+      onclick: () => { prefs.keywords.push(s); markDirty(); } })));
+  if (!rest.length) $("kw-suggest").append(el("span", { className: "muted", textContent: "None left." }));
+
+  const checks = (container, choices, list) => $(container).replaceChildren(
+    ...Object.entries(choices).map(([value, label]) => {
+      const box = el("input", { type: "checkbox", checked: prefs[list].includes(value) });
+      box.onchange = () => {
+        prefs[list] = box.checked ? [...prefs[list], value] : prefs[list].filter((x) => x !== value);
+        markDirty();
+      };
+      return el("label", {}, box, label);
+    }));
+  checks("loc-checks", options.locations, "locations");
+  checks("type-checks", options.job_types, "job_types");
+}
+
+function addKeyword() {
+  const k = $("kw-new").value.trim().replace(/\s+/g, " ");
+  if (!k) return;
+  if (!prefs.keywords.some((x) => x.toLowerCase() === k.toLowerCase())) prefs.keywords.push(k);
+  $("kw-new").value = "";
+  markDirty();
+}
+$("kw-add").onclick = addKeyword;
+$("kw-new").onkeydown = (e) => { if (e.key === "Enter") addKeyword(); };
+
+$("kw-refresh").onclick = async () => {
+  $("kw-refresh").disabled = true;
+  msg("prefs-msg", "Asking Gemini for suggestions...");
+  try {
+    suggestions = (await api("/api/keywords/suggest", { method: "POST" })).suggested_keywords;
+    msg("prefs-msg", "");
+    await refresh();
+  } catch (e) {
+    msg("prefs-msg", e.message, true);
+  } finally {
+    $("kw-refresh").disabled = false;
+  }
+};
+
+$("prefs-save").onclick = async () => {
+  $("prefs-save").disabled = true;
+  try {
+    const r = await api("/api/preferences", {
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(prefs),
+    });
+    prefs.keywords = r.keywords;
+    $("prefs-dirty").textContent = "";
+    msg("prefs-msg", 'Saved. Matches below now follow these filters; click "Score new jobs now" to find more.');
+    await refresh();
+  } catch (e) {
+    msg("prefs-msg", e.message, true);
+  } finally {
+    $("prefs-save").disabled = false;
+  }
+};
+
+// ---------- preferred companies ----------
+function renderCompanies(companies) {
+  $("co-list").replaceChildren(...companies.map((c) =>
+    el("div", { className: "co" },
+      el("span", { textContent: `${c.name} ` },
+        el("span", { className: "muted", textContent: `${c.job_count ?? "?"} open jobs worldwide` })),
+      el("button", { className: "secondary", textContent: "Remove", onclick: () => removeCompany(c.key) }))));
+  if (!companies.length) $("co-list").append(el("p", { className: "muted", textContent: "None yet." }));
+}
+
+async function addCompany() {
+  const name = $("co-name").value.trim();
+  if (!name) return;
+  $("co-add").disabled = true;
+  msg("co-msg", `Looking for ${name}'s job board...`);
+  try {
+    const r = await api("/api/companies", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }),
+    });
+    renderCompanies(r.companies);
+    $("co-name").value = "";
+    msg("co-msg", `Added ${name}. Its matching jobs are scored on the next run.`);
+  } catch (e) {
+    msg("co-msg", e.message, true);
+  } finally {
+    $("co-add").disabled = false;
+  }
+}
+$("co-add").onclick = addCompany;
+$("co-name").onkeydown = (e) => { if (e.key === "Enter") addCompany(); };
+
+async function removeCompany(key) {
+  try {
+    renderCompanies((await api(`/api/companies/${encodeURIComponent(key)}`, { method: "DELETE" })).companies);
+    msg("co-msg", "");
+    await loadMatches(true);
+  } catch (e) {
+    msg("co-msg", e.message, true);
+  }
+}
+
+// ---------- matches ----------
+function scoreClass(s) { return s >= 70 ? "high" : s >= 50 ? "mid" : "low"; }
+
+const TYPE_LABEL = { full_time: "Full-time", intern: "Internship" };
+
+async function loadMatches(hasResume) {
+  const { matches: jobs, hidden_by_filters: hidden } = await api("/api/matches");
+  const list = $("jobs");
+  list.replaceChildren();
+  if (hidden) {
+    list.append(el("p", { className: "muted",
+      textContent: `${hidden} scored job(s) hidden because they don't fit your current filters.` }));
+  }
+  if (!jobs.length) {
+    list.append(el("p", { className: "muted",
+      textContent: hasResume ? 'No matches yet. Click "Score new jobs now".' : "Upload your resume to start." }));
+    return;
+  }
+  for (const j of jobs) {
+    const chips = el("div", { className: "chips" },
+      ...j.matching_skills.map((s) => el("span", { className: "have", textContent: s })),
+      ...j.missing_skills.map((s) => el("span", { className: "miss", textContent: "missing: " + s })));
+    const tweaks = el("details", {}, el("summary", { textContent: "Resume tweaks" }),
+      el("ul", {}, ...j.resume_tweaks.map((t) => el("li", { textContent: t }))));
+    list.append(el("div", { className: "job" },
+      el("div", { className: "score " + scoreClass(j.match_score), textContent: j.match_score }),
+      el("div", {},
+        el("a", { href: j.url, target: "_blank", rel: "noopener", textContent: `${j.title} @ ${j.company}` }),
+        ...(j.is_preferred ? [el("span", { className: "badge", textContent: "Preferred" })] : []),
+        el("div", { className: "muted",
+          textContent: `${j.location} · ${TYPE_LABEL[j.employment_type] || ""} · posted ${j.posted_at} · ` +
+                       `skills fit ${j.skills_fit}, needs ${j.years_required}+ yrs` }),
+        el("div", { textContent: j.summary || "" }),
+        chips, tweaks)));
+  }
+}
+
+$("upload").onclick = async () => {
+  const file = $("file").files[0];
+  if (!file) return msg("resume-msg", "Choose a PDF or DOCX file first.", true);
+  const form = new FormData();
+  form.append("file", file);
+  form.append("years_experience", $("years").value || "0");
+  $("upload").disabled = true;
+  msg("resume-msg", "Uploading and reading your resume...");
+  try {
+    const r = await api("/api/resume", { method: "POST", body: form });
+    msg("resume-msg", r.warning ||
+      `Saved - read ${r.resume_chars.toLocaleString()} characters. Check the job titles below, then save and score.`,
+      !!r.warning);
+    $("prefs-dirty").textContent = "";  // the server just set fresh keywords
+    $("file").value = "";
+    await refresh();
+  } catch (e) {
+    msg("resume-msg", e.message, true);
+  } finally {
+    $("upload").disabled = false;
+  }
+};
+
+$("score").onclick = async () => {
+  $("score").disabled = true;
+  try {
+    await api("/api/score", { method: "POST" });
+    await refresh();
+  } catch (e) {
+    msg("score-msg", e.message, true);
+    $("score").disabled = false;
+  }
+};
+
+init();
+</script>
+</body>
+</html>

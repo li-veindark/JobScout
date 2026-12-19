@@ -10,3 +10,10 @@ google-genai
 langgraph
 # Postgres driver, for the Supabase database
 psycopg[binary]
+# Website: API server, file uploads
+fastapi
+uvicorn[standard]
+python-multipart
+# Read uploaded resumes
+pypdf
+python-docx

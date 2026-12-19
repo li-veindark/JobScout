@@ -1,44 +1,44 @@
 """
-main.py - run the JobScout agent once.
+main.py - run the JobScout agent once, for every user (the scheduled job).
 
-The pipeline itself lives in graph.py as a LangGraph workflow:
-    fetch -> dedupe -> prefilter -> score -> save
+The pipeline lives in graph.py as a LangGraph workflow:
+    fetch -> prefilter -> load_users -> match_users -> hydrate -> store_jobs -> score
+
+Users sign up and upload resumes on the website (python app.py); scores are
+saved to Supabase as they arrive and show up there.
 
 Usage (with the venv active):
     python main.py
-
-Every scored job goes into the Supabase database (so it's never scored twice),
-and this run's results are also saved to output/results_<timestamp>.json/.csv
 """
 
 import sys
+from collections import defaultdict
 
-from graph import ALERT_THRESHOLD, build_graph
-from matcher import load_resume
-from report import print_ranked, to_record
+from graph import ALERT_THRESHOLD, run
 
 # Windows terminals default to cp1252 and print "–" as "�". Force UTF-8.
 sys.stdout.reconfigure(encoding="utf-8")
 
 
 def main():
-    resume = load_resume()  # fail fast if the resume is missing, before any API calls
+    final = run()
 
-    app = build_graph()
-    final = app.invoke({"resume": resume, "stats": {}})
-
-    scored = final.get("scored", [])
-    if scored:
-        records = sorted((to_record(s["job"], s["match"]) for s in scored),
-                         key=lambda r: r["match_score"], reverse=True)
-        print_ranked(records)
-        print("\nSaved to:\n  " + "\n  ".join(final["saved_files"]))
+    # Best 3 new matches per user.
+    by_user = defaultdict(list)
+    for s in final.get("scored", []):
+        by_user[s["user_id"]].append(s)
+    emails = {u["user_id"]: u["email"] for u in final.get("users", [])}
+    for user_id, items in by_user.items():
+        items.sort(key=lambda s: s["match"]["match_score"], reverse=True)
+        print(f"\n{emails.get(user_id, user_id)}: {len(items)} new score(s)")
+        for s in items[:3]:
+            print(f"  [{s['match']['match_score']:>3}] {s['job']['title']} @ {s['job']['company']}")
 
     # One summary line per run - these numbers go in the README and interviews.
     s = final["stats"]
-    print(f"\nRun: {s.get('fetched', 0)} fetched · {s.get('new', 0)} new · "
-          f"{s.get('passed_filter', 0)} passed filter · {s.get('scored', 0)} scored · "
-          f"{s.get('top', 0)} at {ALERT_THRESHOLD}+")
+    print(f"\nRun: {s.get('fetched', 0)} fetched · {s.get('passed_filter', 0)} in India + recent · "
+          f"{s.get('users', 0)} users · {s.get('to_score', 0)} matched filters · "
+          f"{s.get('scored', 0)} scored · {s.get('top', 0)} at {ALERT_THRESHOLD}+")
 
 
 if __name__ == "__main__":
